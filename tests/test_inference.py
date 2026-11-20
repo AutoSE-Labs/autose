@@ -276,6 +276,55 @@ def test_other_http_errors_stay_generic_inference_errors(monkeypatch):
     assert not isinstance(excinfo.value, ProviderContextLengthError)
 
 
+#: What OpenCode Go returned on 2026-11-20 when eleven runs started at once.
+_RATE_LIMIT_BODY = (
+    '{"error":{"type":"rate_limit_error","message":"Rate limit exceeded. Please try again later."}}'
+)
+
+
+@pytest.mark.parametrize("streaming", [True, False])
+def test_a_rate_limit_is_retried_not_read_as_a_context_overflow(monkeypatch, streaming):
+    """DR-079: "exceeded" in a 429 is not a context window."""
+    calls: list[int] = []
+
+    def fake_urlopen(request, timeout=None):
+        calls.append(1)
+        if len(calls) == 1:
+            raise _http_error(429, _RATE_LIMIT_BODY)
+        return _json_response({"choices": [{"message": {"content": "ok"}}]})
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    model = OpenAICompatibleChatModel(_settings())
+    result = list(model.stream([]))[-1].result if streaming else model.complete([])
+    assert result.content == "ok"
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("code", [401, 403, 429, 500, 503])
+def test_only_a_refused_request_can_be_a_context_overflow(monkeypatch, code):
+    """DR-079: the same words under any other status are a generic error."""
+
+    def fake_urlopen(request, timeout=None):
+        raise _http_error(code, "maximum context length exceeded: too many tokens")
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    with pytest.raises(InferenceError) as excinfo:
+        OpenAICompatibleChatModel(_settings(stream=False)).complete([])
+    assert not isinstance(excinfo.value, ProviderContextLengthError)
+
+
+@pytest.mark.parametrize("code", [400, 413, 422])
+def test_a_refused_request_that_names_the_context_is_still_a_context_overflow(
+    monkeypatch, code
+):
+    def fake_urlopen(request, timeout=None):
+        raise _http_error(code, "This model's maximum context length is 8192 tokens")
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    with pytest.raises(ProviderContextLengthError):
+        list(OpenAICompatibleChatModel(_settings()).stream([]))
+
+
 def test_an_unreachable_backend_is_a_timeout_error(monkeypatch):
     def fake_urlopen(request, timeout=None):
         raise urllib.error.URLError("connection refused")

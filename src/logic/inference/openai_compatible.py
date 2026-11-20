@@ -29,6 +29,10 @@ __all__ = ["OpenAICompatibleChatModel"]
 #: standard machine-readable code for it — so keep this at the boundary, where
 #: DR-006 says provider quirks belong.
 _CONTEXT_ERROR_HINTS = ("context", "token", "length", "exceed", "maximum")
+#: The statuses a context-window rejection comes back with: the request itself
+#: was refused as too large. A rate limit or a gateway error is never one,
+#: however its message is worded: "Rate limit exceeded" holds "exceed" (DR-079).
+_CONTEXT_ERROR_CODES = frozenset({400, 413, 422})
 
 #: Field names under which runtimes return a reasoning model's chain of
 #: thought. None of these is in the OpenAI chat-completions spec, which is
@@ -234,9 +238,13 @@ class OpenAICompatibleChatModel:
                         streamed = True
                         yield StreamChunk(content=content, reasoning=reasoning)
         except urllib.error.HTTPError as exc:
-            # Not every OpenAI-compatible server implements SSE. Falling back
-            # to one non-streaming call keeps those usable.
-            self._raise_for_http_error(exc)
+            # A rate limit or a gateway error is retried with backoff by the
+            # non-streaming path below; only a real refusal is translated here
+            # (DR-079). Not every OpenAI-compatible server implements SSE
+            # either, and falling back to one non-streaming call keeps those
+            # usable.
+            if exc.code not in _TRANSIENT_HTTP_CODES:
+                self._raise_for_http_error(exc)
             result = self.complete(
                 messages,
                 tools=tools,
@@ -381,7 +389,14 @@ class OpenAICompatibleChatModel:
 
     @staticmethod
     def _raise_for_http_error(exc: urllib.error.HTTPError) -> None:
-        """Translate a context-window rejection into its own typed error."""
+        """Translate a context-window rejection into its own typed error.
+
+        Only a refused request (``_CONTEXT_ERROR_CODES``) can be one: the
+        hints are common words, and a rate limit's "Rate limit exceeded" was
+        read as a context overflow and ended the run (DR-079).
+        """
+        if exc.code not in _CONTEXT_ERROR_CODES:
+            return
         try:
             body = exc.read().decode("utf-8", errors="replace")
         except Exception:  # noqa: BLE001 - body is best-effort diagnostics

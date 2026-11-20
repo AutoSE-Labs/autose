@@ -143,6 +143,7 @@ Every notable decision behind this project — architecture, product scope, non-
 | [DR-073](docs/DecisionRecords/DR-073-children-do-not-inherit-autose-s-own-settings.md) | The commands AutoSE runs do not inherit AutoSE's own `AUTOSE_*` settings |
 | [DR-074](docs/DecisionRecords/DR-074-file-names-match-ignoring-case.md) | File names match ignoring case, on every platform |
 | [DR-078](docs/DecisionRecords/DR-078-a-dropped-tls-connection-is-retried.md) | A dropped TLS connection is retried, and so is a lost name lookup once the host has answered |
+| [DR-079](docs/DecisionRecords/DR-079-a-rate-limit-is-never-read-as-a-context-overflow.md) | A rate limit is never read as a context overflow |
 
 DR-018 and DR-028 describe Pro-only features and are kept in the Pro repository.
 
