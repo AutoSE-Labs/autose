@@ -141,6 +141,7 @@ Every notable decision behind this project — architecture, product scope, non-
 | [DR-071](docs/DecisionRecords/DR-071-validate-gets-the-run-s-diff.md) | Validate gets the run's diff |
 | [DR-072](docs/DecisionRecords/DR-072-one-short-validate-prompt-and-the-test-output.md) | One short Validate prompt, and the output of commands run after the last edit |
 | [DR-073](docs/DecisionRecords/DR-073-children-do-not-inherit-autose-s-own-settings.md) | The commands AutoSE runs do not inherit AutoSE's own `AUTOSE_*` settings |
+| [DR-078](docs/DecisionRecords/DR-078-a-dropped-tls-connection-is-retried.md) | A dropped TLS connection is retried, and so is a lost name lookup once the host has answered |
 
 DR-018 and DR-028 describe Pro-only features and are kept in the Pro repository.
 

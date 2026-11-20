@@ -5,6 +5,8 @@ from __future__ import annotations
 import io
 import json
 import re
+import socket
+import ssl
 import urllib.error
 
 import pytest
@@ -457,3 +459,112 @@ def test_a_connection_reset_while_streaming_is_retried_not_fatal(monkeypatch, mi
     assert chunks[-1].is_final
     assert chunks[-1].result.content == "Hello"
     assert len(calls) == 2
+
+
+# -- a dropped TLS connection and a lost name lookup (DR-078) -----------------
+
+#: What Python raises when a TLS peer closes the connection without a proper
+#: shutdown; seen ending real runs against a hosted endpoint.
+_TLS_DROP = "EOF occurred in violation of protocol (_ssl.c:1032)"
+
+
+class _TlsDroppingBody(_FakeResponse):
+    """A response whose body read loses the TLS connection."""
+
+    def read(self, *args):
+        raise ssl.SSLEOFError(8, _TLS_DROP)
+
+
+class _TlsDroppingStream(_FakeResponse):
+    """An SSE body that yields one chunk and then loses the TLS connection."""
+
+    def __iter__(self):
+        yield b'data: {"choices":[{"delta":{"content":"Hel"}}]}\n'
+        raise ssl.SSLEOFError(8, _TLS_DROP)
+
+
+@pytest.mark.parametrize("where", ["connect", "body"])
+def test_a_dropped_tls_connection_is_retried(monkeypatch, where):
+    calls: list[int] = []
+
+    def fake_urlopen(request, timeout=None):
+        calls.append(1)
+        if len(calls) == 1:
+            if where == "body":
+                return _TlsDroppingBody(b"")
+            raise urllib.error.URLError(ssl.SSLEOFError(8, _TLS_DROP))
+        return _json_response({"choices": [{"message": {"content": "ok"}}]})
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    result = OpenAICompatibleChatModel(_settings()).complete([{"role": "user", "content": "hi"}])
+    assert result.content == "ok"
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("mid_stream", [True, False])
+def test_a_dropped_tls_connection_while_streaming_is_retried(monkeypatch, mid_stream):
+    calls: list[int] = []
+
+    def fake_urlopen(request, timeout=None):
+        calls.append(1)
+        if len(calls) == 1:
+            if mid_stream:
+                return _TlsDroppingStream(b"")
+            raise urllib.error.URLError(ssl.SSLEOFError(8, _TLS_DROP))
+        return _json_response({"choices": [{"message": {"content": "Hello"}}]})
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    chunks = list(OpenAICompatibleChatModel(_settings()).stream([]))
+    assert chunks[-1].is_final
+    assert chunks[-1].result.content == "Hello"
+    assert len(calls) == 2
+
+
+def test_a_certificate_that_fails_verification_is_not_retried(monkeypatch):
+    calls: list[int] = []
+
+    def fake_urlopen(request, timeout=None):
+        calls.append(1)
+        raise urllib.error.URLError(
+            ssl.SSLCertVerificationError(1, "certificate verify failed")
+        )
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    with pytest.raises(InferenceTimeoutError):
+        OpenAICompatibleChatModel(_settings()).complete([{"role": "user", "content": "hi"}])
+    assert len(calls) == 1
+
+
+def test_a_host_that_never_resolved_fails_at_once(monkeypatch):
+    calls: list[int] = []
+
+    def fake_urlopen(request, timeout=None):
+        calls.append(1)
+        raise urllib.error.URLError(socket.gaierror(8, "nodename nor servname provided"))
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    with pytest.raises(InferenceTimeoutError):
+        OpenAICompatibleChatModel(_settings()).complete([{"role": "user", "content": "hi"}])
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("streaming", [True, False])
+def test_a_host_that_answered_before_is_retried_when_its_name_stops_resolving(
+    monkeypatch, streaming
+):
+    calls: list[int] = []
+
+    def fake_urlopen(request, timeout=None):
+        calls.append(1)
+        if len(calls) == 2:
+            raise urllib.error.URLError(socket.gaierror(8, "nodename nor servname provided"))
+        return _json_response({"choices": [{"message": {"content": "ok"}}]})
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    model = OpenAICompatibleChatModel(_settings())
+    assert model.complete([{"role": "user", "content": "hi"}]).content == "ok"
+    if streaming:
+        assert list(model.stream([]))[-1].result.content == "ok"
+    else:
+        assert model.complete([{"role": "user", "content": "again"}]).content == "ok"
+    assert len(calls) == 3

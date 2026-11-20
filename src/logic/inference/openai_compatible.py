@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import http.client
 import json
+import socket
+import ssl
 import time
 import urllib.error
 import urllib.request
@@ -106,20 +108,36 @@ class _TransientInferenceError(Exception):
 
 
 def _is_connection_failure(exc: BaseException) -> bool:
-    """A refused, reset or unreachable connection, not a slow response.
+    """A refused, reset, dropped or unreachable connection, not a slow response.
+
+    A TLS connection the server closed without a proper shutdown
+    (``ssl.SSLEOFError``, "EOF occurred in violation of protocol") is a
+    dropped connection like a reset (DR-078). Other TLS errors, such as a
+    certificate that fails verification, are not: retrying them would only
+    hide a configuration problem for the length of the backoff.
 
     A read timeout is not retried: the request already waited the full
     configured timeout, and repeating it would double a long stall.
     """
     reason = getattr(exc, "reason", exc)
-    if isinstance(reason, (ConnectionRefusedError, ConnectionResetError, ConnectionAbortedError)):
+    if isinstance(
+        reason,
+        (ConnectionRefusedError, ConnectionResetError, ConnectionAbortedError, ssl.SSLEOFError),
+    ):
         return True
     text = str(reason).lower()
     return any(
         needle in text
         for needle in ("connection refused", "connection reset", "network is unreachable",
-                       "remote end closed", "no route to host")
+                       "remote end closed", "no route to host",
+                       "eof occurred in violation of protocol")
     )
+
+
+def _is_name_lookup_failure(exc: BaseException) -> bool:
+    """The endpoint's host name could not be resolved (DNS), however wrapped."""
+    reason = getattr(exc, "reason", exc)
+    return isinstance(reason, socket.gaierror)
 
 
 class OpenAICompatibleChatModel:
@@ -127,6 +145,18 @@ class OpenAICompatibleChatModel:
 
     def __init__(self, settings: InferenceSettings) -> None:
         self._settings = settings
+        #: Whether the endpoint has answered at least once. A host name that
+        #: has resolved before and stops resolving is a network blip (a laptop
+        #: waking, Wi-Fi changing), worth retrying; one that never resolved is
+        #: most likely a typo in the address, which should fail at once
+        #: (DR-078).
+        self._reached = False
+
+    def _is_transient(self, exc: BaseException) -> bool:
+        """Whether *exc* is a dropped connection worth retrying with backoff."""
+        if _is_connection_failure(exc):
+            return True
+        return self._reached and _is_name_lookup_failure(exc)
 
     @property
     def model(self) -> str:
@@ -194,6 +224,7 @@ class OpenAICompatibleChatModel:
             with urllib.request.urlopen(  # noqa: S310
                 request, timeout=self._settings.timeout
             ) as response:
+                self._reached = True
                 for raw_line in response:
                     chunk = self._parse_sse_line(raw_line)
                     if chunk is None:
@@ -220,9 +251,11 @@ class OpenAICompatibleChatModel:
             urllib.error.URLError,
             TimeoutError,
             ConnectionError,
+            # A TLS drop part-way through the body arrives unwrapped (DR-078).
+            ssl.SSLError,
             http.client.HTTPException,
         ) as exc:
-            if not _is_connection_failure(exc) and not isinstance(
+            if not self._is_transient(exc) and not isinstance(
                 exc, http.client.HTTPException
             ):
                 raise InferenceTimeoutError(self._unreachable_message(exc)) from exc
@@ -312,6 +345,7 @@ class OpenAICompatibleChatModel:
             with urllib.request.urlopen(  # noqa: S310 - configured endpoint
                 request, timeout=self._settings.timeout
             ) as response:
+                self._reached = True
                 # `json.loads` is typed `Any`; a provider that answers with a
                 # list or a bare string is a protocol violation, and saying so
                 # here beats an AttributeError three frames later.
@@ -328,9 +362,11 @@ class OpenAICompatibleChatModel:
                 raise _TransientInferenceError(final) from exc
             self._raise_for_http_error(exc)
             raise InferenceError(f"inference backend returned HTTP {exc.code}") from exc
-        except (urllib.error.URLError, TimeoutError) as exc:
+        # ConnectionError and ssl.SSLError: a connection dropped while the body
+        # was being read arrives unwrapped, not as a URLError (DR-078).
+        except (urllib.error.URLError, TimeoutError, ConnectionError, ssl.SSLError) as exc:
             final = InferenceTimeoutError(self._unreachable_message(exc))
-            if _is_connection_failure(exc):
+            if self._is_transient(exc):
                 raise _TransientInferenceError(final) from exc
             raise final from exc
         except json.JSONDecodeError as exc:
