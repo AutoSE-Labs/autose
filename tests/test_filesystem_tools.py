@@ -192,3 +192,34 @@ def test_write_file_append_adds_to_the_end(workspace):
     result = write_file("big.py", "b = 2\n", append=True, workspace=workspace)
     assert (workspace.root / "big.py").read_text(encoding="utf-8") == "a = 1\nb = 2\n"
     assert "2 in total" in result
+
+
+# -- file names match ignoring case (DR-074) ------------------------------------
+#
+# A person typed "problems.md"; the file was `docs/PROBLEMS.md`. `fnmatch`
+# folds case only through `os.path.normcase`, which is a no-op off Windows, so
+# both name patterns below reported "No files matching" on macOS and Linux —
+# on a disk that ignores case itself.
+
+
+def test_find_files_ignores_case_in_an_exact_name(workspace):
+    """DR-074: the name a person types is often not the name on disk."""
+    (workspace.root / "docs").mkdir()
+    (workspace.root / "docs" / "PROBLEMS.md").write_text("# P\n", encoding="utf-8")
+    result = find_files("problems.md", workspace=workspace)
+    assert "docs/PROBLEMS.md" in result
+
+
+def test_find_files_ignores_case_in_a_wildcard(workspace):
+    """DR-074: the wildcard half of a name is case-folded too."""
+    (workspace.root / "docs").mkdir()
+    (workspace.root / "docs" / "PROBLEMS.md").write_text("# P\n", encoding="utf-8")
+    result = find_files("problem*", workspace=workspace)
+    assert "docs/PROBLEMS.md" in result
+
+
+def test_search_files_file_pattern_ignores_case(workspace):
+    """DR-074: the text regex already ignored case; the file_pattern did not."""
+    (workspace.root / "app.py").write_text("value = 1\n", encoding="utf-8")
+    result = search_files("value", file_pattern="*.PY", workspace=workspace)
+    assert "app.py:1: value = 1" in result

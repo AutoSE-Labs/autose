@@ -240,7 +240,7 @@ def _search_candidates(root: Path, file_pattern: str) -> Iterator[Path]:
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [name for name in dirnames if name not in _SKIP_DIRECTORIES]
         for filename in sorted(filenames):
-            if fnmatch.fnmatch(filename, file_pattern):
+            if _matches_name(filename, file_pattern):
                 yield Path(dirpath) / filename
 
 
@@ -261,7 +261,7 @@ def find_files(
         path
         for path in root.rglob("*")
         if path.is_file()
-        and fnmatch.fnmatch(path.name, name_pattern)
+        and _matches_name(path.name, name_pattern)
         and not _is_skipped(path, root)
     )
     if not matches:
@@ -296,6 +296,18 @@ def write_file(
         )
     target.write_text(content, encoding="utf-8", newline="")
     return f"Wrote {len(content.splitlines())} line(s) to {workspace.display(target)}"
+
+
+def _matches_name(name: str, pattern: str) -> bool:
+    """Match a file name against a glob, ignoring case (DR-074).
+
+    `fnmatch.fnmatch` folds case only via `os.path.normcase`, which is a no-op
+    off Windows, so a pattern matched case-sensitively on macOS and Linux — on
+    a disk that ignores case itself. A person types `problems.md`; the file is
+    `docs/PROBLEMS.md`. Both sides are folded here, on every platform, and
+    `fnmatchcase` is used so `fnmatch` cannot fold them again per platform.
+    """
+    return fnmatch.fnmatchcase(name.casefold(), pattern.casefold())
 
 
 def _is_skipped(path: Path, root: Path) -> bool:
