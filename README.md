@@ -144,6 +144,7 @@ Every notable decision behind this project — architecture, product scope, non-
 | [DR-074](docs/DecisionRecords/DR-074-file-names-match-ignoring-case.md) | File names match ignoring case, on every platform |
 | [DR-078](docs/DecisionRecords/DR-078-a-dropped-tls-connection-is-retried.md) | A dropped TLS connection is retried, and so is a lost name lookup once the host has answered |
 | [DR-079](docs/DecisionRecords/DR-079-a-rate-limit-is-never-read-as-a-context-overflow.md) | A rate limit is never read as a context overflow |
+| [DR-082](docs/DecisionRecords/DR-082-a-broken-pipe-and-a-changed-network-are-retried.md) | A broken pipe is retried, so is the machine's network changing once the host has answered, and no network error escapes as a crash |
 
 DR-018 and DR-028 describe Pro-only features and are kept in the Pro repository.
 

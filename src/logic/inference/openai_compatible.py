@@ -8,6 +8,7 @@ opinion about which vendor's client library is present.
 
 from __future__ import annotations
 
+import errno
 import http.client
 import json
 import socket
@@ -102,6 +103,23 @@ _TRANSIENT_HTTP_CODES = frozenset({429, 502, 503, 504})
 #: in all), after which the last error is raised as before.
 _TRANSIENT_RETRY_DELAYS = (5, 10, 20, 40, 60, 60, 60, 60, 120, 120, 120, 120, 120)
 
+#: OS errors that mean this machine's own network changed under an open
+#: connection: Wi-Fi switched, or a laptop woke from sleep and its old address
+#: is gone ("Can't assign requested address"). Nothing is wrong with the
+#: endpoint. Like a lost name lookup, they are retried only once the endpoint
+#: has answered in this process; before that they more likely mean a wrong
+#: address (DR-082).
+_NETWORK_CHANGED_ERRNOS = frozenset(
+    code
+    for code in (
+        getattr(errno, "EADDRNOTAVAIL", None),
+        getattr(errno, "ENETDOWN", None),
+        getattr(errno, "ENETRESET", None),
+        getattr(errno, "EHOSTDOWN", None),
+    )
+    if code is not None
+)
+
 
 class _TransientInferenceError(Exception):
     """A failure worth retrying; carries the error to raise if retries run out."""
@@ -114,7 +132,9 @@ class _TransientInferenceError(Exception):
 def _is_connection_failure(exc: BaseException) -> bool:
     """A refused, reset, dropped or unreachable connection, not a slow response.
 
-    A TLS connection the server closed without a proper shutdown
+    Any of Python's ``ConnectionError`` kinds: refused, reset, aborted, and a
+    broken pipe, where the server closed the connection while the request was
+    still being sent (DR-082). A TLS connection the server closed without a proper shutdown
     (``ssl.SSLEOFError``, "EOF occurred in violation of protocol") is a
     dropped connection like a reset (DR-078). Other TLS errors, such as a
     certificate that fails verification, are not: retrying them would only
@@ -126,14 +146,14 @@ def _is_connection_failure(exc: BaseException) -> bool:
     reason = getattr(exc, "reason", exc)
     if isinstance(
         reason,
-        (ConnectionRefusedError, ConnectionResetError, ConnectionAbortedError, ssl.SSLEOFError),
+        (ConnectionError, ssl.SSLEOFError),
     ):
         return True
     text = str(reason).lower()
     return any(
         needle in text
         for needle in ("connection refused", "connection reset", "network is unreachable",
-                       "remote end closed", "no route to host",
+                       "remote end closed", "no route to host", "broken pipe",
                        "eof occurred in violation of protocol")
     )
 
@@ -142,6 +162,12 @@ def _is_name_lookup_failure(exc: BaseException) -> bool:
     """The endpoint's host name could not be resolved (DNS), however wrapped."""
     reason = getattr(exc, "reason", exc)
     return isinstance(reason, socket.gaierror)
+
+
+def _is_network_change(exc: BaseException) -> bool:
+    """This machine's network changed under the connection, however wrapped."""
+    reason = getattr(exc, "reason", exc)
+    return isinstance(reason, OSError) and reason.errno in _NETWORK_CHANGED_ERRNOS
 
 
 class OpenAICompatibleChatModel:
@@ -160,7 +186,7 @@ class OpenAICompatibleChatModel:
         """Whether *exc* is a dropped connection worth retrying with backoff."""
         if _is_connection_failure(exc):
             return True
-        return self._reached and _is_name_lookup_failure(exc)
+        return self._reached and (_is_name_lookup_failure(exc) or _is_network_change(exc))
 
     @property
     def model(self) -> str:
@@ -255,14 +281,12 @@ class OpenAICompatibleChatModel:
                 yield StreamChunk(content=result.content)
             yield StreamChunk(result=result)
             return
-        except (
-            urllib.error.URLError,
-            TimeoutError,
-            ConnectionError,
-            # A TLS drop part-way through the body arrives unwrapped (DR-078).
-            ssl.SSLError,
-            http.client.HTTPException,
-        ) as exc:
+        # Any OSError (URLError, a timeout, a dropped connection and a TLS
+        # error are all OSErrors): a failure part-way through the body arrives
+        # unwrapped, a TLS drop (DR-078) or the machine's address vanishing on
+        # wake (DR-082). One not worth retrying still ends the run with
+        # AutoSE's own error, not a traceback.
+        except (OSError, http.client.HTTPException) as exc:
             if not self._is_transient(exc) and not isinstance(
                 exc, http.client.HTTPException
             ):
@@ -370,9 +394,9 @@ class OpenAICompatibleChatModel:
                 raise _TransientInferenceError(final) from exc
             self._raise_for_http_error(exc)
             raise InferenceError(f"inference backend returned HTTP {exc.code}") from exc
-        # ConnectionError and ssl.SSLError: a connection dropped while the body
-        # was being read arrives unwrapped, not as a URLError (DR-078).
-        except (urllib.error.URLError, TimeoutError, ConnectionError, ssl.SSLError) as exc:
+        # Any OSError: a connection dropped while the body was being read
+        # arrives unwrapped, not as a URLError (DR-078, DR-082).
+        except OSError as exc:
             final = InferenceTimeoutError(self._unreachable_message(exc))
             if self._is_transient(exc):
                 raise _TransientInferenceError(final) from exc

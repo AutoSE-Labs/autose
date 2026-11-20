@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import io
 import json
 import re
@@ -617,3 +618,117 @@ def test_a_host_that_answered_before_is_retried_when_its_name_stops_resolving(
     else:
         assert model.complete([{"role": "user", "content": "again"}]).content == "ok"
     assert len(calls) == 3
+
+
+# -- a broken pipe, and the machine's own network changing (DR-082) -----------
+
+#: What macOS raised mid-stream when a laptop woke from sleep with a new
+#: address: the socket's old local address no longer exists.
+_ADDRESS_GONE = OSError(errno.EADDRNOTAVAIL, "Can't assign requested address")
+
+
+class _StreamThenRaise(_FakeResponse):
+    """An SSE body that yields one chunk and then raises *error*."""
+
+    def __init__(self, error: BaseException) -> None:
+        super().__init__(b"")
+        self._error = error
+
+    def __iter__(self):
+        yield b'data: {"choices":[{"delta":{"content":"Hel"}}]}\n'
+        raise self._error
+
+
+class _BodyRaises(_FakeResponse):
+    """A response whose body read raises *error*."""
+
+    def __init__(self, error: BaseException) -> None:
+        super().__init__(b"")
+        self._error = error
+
+    def read(self, *args):
+        raise self._error
+
+
+@pytest.mark.parametrize("streaming", [True, False])
+def test_a_broken_pipe_is_retried(monkeypatch, streaming):
+    """Seen ending a 130-minute run: the server closed the connection while
+    the request was still being sent."""
+    calls: list[int] = []
+
+    def fake_urlopen(request, timeout=None):
+        calls.append(1)
+        if len(calls) == 1:
+            raise urllib.error.URLError(BrokenPipeError(32, "Broken pipe"))
+        return _json_response({"choices": [{"message": {"content": "ok"}}]})
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    model = OpenAICompatibleChatModel(_settings())
+    if streaming:
+        assert list(model.stream([]))[-1].result.content == "ok"
+    else:
+        assert model.complete([{"role": "user", "content": "hi"}]).content == "ok"
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("where", ["stream", "body", "connect"])
+def test_the_network_changing_under_a_host_that_answered_is_retried(monkeypatch, where):
+    """The run that crashed when the Mac woke: the first request had worked,
+    and the next one lost its local address part-way through."""
+    calls: list[int] = []
+
+    def fake_urlopen(request, timeout=None):
+        calls.append(1)
+        if len(calls) == 2:
+            if where == "stream":
+                return _StreamThenRaise(_ADDRESS_GONE)
+            if where == "body":
+                return _BodyRaises(_ADDRESS_GONE)
+            raise urllib.error.URLError(_ADDRESS_GONE)
+        return _json_response({"choices": [{"message": {"content": "ok"}}]})
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    model = OpenAICompatibleChatModel(_settings())
+    assert model.complete([{"role": "user", "content": "hi"}]).content == "ok"
+    if where == "stream":
+        assert list(model.stream([]))[-1].result.content == "ok"
+    else:
+        assert model.complete([{"role": "user", "content": "again"}]).content == "ok"
+    assert len(calls) == 3
+
+
+def test_the_network_changing_before_the_host_ever_answered_fails_at_once(monkeypatch):
+    """Like a host name that never resolved: most likely the address is wrong."""
+    calls: list[int] = []
+
+    def fake_urlopen(request, timeout=None):
+        calls.append(1)
+        raise urllib.error.URLError(_ADDRESS_GONE)
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    with pytest.raises(InferenceTimeoutError):
+        OpenAICompatibleChatModel(_settings()).complete([{"role": "user", "content": "hi"}])
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("streaming", [True, False])
+def test_any_other_os_error_from_the_connection_ends_with_a_message_not_a_crash(
+    monkeypatch, streaming
+):
+    """Not retried, but raised as AutoSE's own error, so the run ends cleanly
+    and says what happened instead of dying with a traceback."""
+    calls: list[int] = []
+    broken = OSError(errno.EIO, "Input/output error")
+
+    def fake_urlopen(request, timeout=None):
+        calls.append(1)
+        return _StreamThenRaise(broken) if streaming else _BodyRaises(broken)
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    model = OpenAICompatibleChatModel(_settings())
+    with pytest.raises(InferenceTimeoutError, match="Input/output error"):
+        if streaming:
+            list(model.stream([]))
+        else:
+            model.complete([{"role": "user", "content": "hi"}])
+    assert len(calls) == 1
