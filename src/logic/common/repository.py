@@ -17,10 +17,10 @@ a caller nothing more than a ``None``.
 
 from __future__ import annotations
 
-import os
 import subprocess
 from functools import lru_cache
 
+from .environment import child_environment
 from .workspace import Workspace
 
 __all__ = [
@@ -47,7 +47,9 @@ def run_git(root, *arguments: str) -> tuple[bool, str]:
     A tuple rather than a raised exception because a git failure is usually
     information: "this is not a repository" is an answer.
     """
-    environment = dict(os.environ)
+    # AutoSE's own settings are not git's, and a hook git runs is a child too
+    # (DR-073). GIT_* below is added on top of that stripped copy.
+    environment = child_environment()
     # Never take the index lock: an inspection must not block, or be blocked
     # by, a git command the user is running in another terminal.
     environment["GIT_OPTIONAL_LOCKS"] = "0"

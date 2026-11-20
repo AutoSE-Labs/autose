@@ -46,6 +46,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Protocol
 
+from .common.environment import child_environment
 from .common.tools.shell import refuse_escaping_command
 from .errors import AutoSEError
 from .tiers import is_tier
@@ -407,6 +408,9 @@ def run_watch_command(
             capture_output=True,
             text=True,
             timeout=timeout,
+            # A watcher's probe reads its own configuration, not the shell
+            # AutoSE was started from (DR-073).
+            env=child_environment(),
         )
     except subprocess.TimeoutExpired:
         return CommandResult(-1, f"the command timed out after {timeout:g} seconds")

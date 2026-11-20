@@ -47,6 +47,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from ..errors import AutoSEError
+from .environment import child_environment
 from .events import Event, EventSink, NullEventSink
 
 __all__ = [
@@ -719,14 +720,17 @@ def _unfinished(raw: str) -> str:
 
 
 def _unbuffered_environment() -> dict[str, str]:
-    """AutoSE's environment, with Python's output buffering off.
+    """The environment a background command starts in (DR-064, DR-073).
 
-    A command's output goes to a pipe, not a terminal, and Python then holds
-    what it prints until a buffer fills: ``python3 -m http.server`` says where
-    it is serving only after thousands of requests. Most other runtimes write
-    a line as it is printed; this is the one that is common and silent.
+    AutoSE's own environment without its ``AUTOSE_*`` settings, which
+    configure AutoSE and not whatever the command is (DR-073), and with
+    Python's output buffering off: a command's output goes to a pipe, not a
+    terminal, and Python then holds what it prints until a buffer fills —
+    ``python3 -m http.server`` says where it is serving only after thousands
+    of requests. Most other runtimes write a line as it is printed; this is
+    the one that is common and silent.
     """
-    return {**os.environ, "PYTHONUNBUFFERED": "1"}
+    return child_environment(unbuffered=True)
 
 
 def _as_shown(line: str) -> str:

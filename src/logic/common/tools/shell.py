@@ -28,6 +28,7 @@ import subprocess
 
 from ...errors import WorkspaceEscapeError
 from ...limits import describe_limit, duration_limit
+from ..environment import child_environment
 from ..processes import ProcessManager, background_form
 from ..workspace import Workspace
 from .background import start_in_background
@@ -105,6 +106,10 @@ def run_command(
             capture_output=True,
             text=True,
             timeout=limit,
+            # AutoSE's own settings are for AutoSE: a test suite run from here
+            # must read its own configuration, not the shell AutoSE started in
+            # (DR-073).
+            env=child_environment(),
         )
     except subprocess.TimeoutExpired:
         return f"Error: command timed out after {describe_limit(limit, 'seconds')}"

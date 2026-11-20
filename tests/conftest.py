@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import os
+
 import pytest
 
+from logic.common.environment import AUTOSE_PREFIX
 from logic.common.workspace import Workspace
 from logic.inference import registry
 
@@ -65,3 +68,20 @@ def isolated_user_config(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("APPDATA", str(home))
     monkeypatch.delenv("OLLAMA_API_KEY", raising=False)
     return home
+
+
+@pytest.fixture(autouse=True)
+def no_ambient_autose_settings(monkeypatch):
+    """Start every test without AutoSE's own settings in the environment (DR-073).
+
+    The suite is often run from a shell that launched AutoSE, and
+    ``autose-go`` exports ``AUTOSE_PROVIDER``, ``AUTOSE_BASE_URL``,
+    ``AUTOSE_MODEL`` and ``AUTOSE_CONTEXT_LIMIT``. Those configure AutoSE: a
+    test that loads a config reads them, and three tests went red only
+    because the shell that ran them had. Clearing them here makes the suite
+    independent of the shell it is started from; a test that wants one sets
+    it itself, which runs after this fixture and so wins.
+    """
+    for name in list(os.environ):
+        if name.upper().startswith(AUTOSE_PREFIX):
+            monkeypatch.delenv(name, raising=False)
