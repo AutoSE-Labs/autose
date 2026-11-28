@@ -28,8 +28,12 @@ find_files("PROBLEMS.md")                  -> docs/PROBLEMS.md
 
 ```python
 def _matches_name(name: str, pattern: str) -> bool:
-    return fnmatch.fnmatchcase(name.casefold(), pattern.casefold())
+    return fnmatch.fnmatchcase(name, pattern) or fnmatch.fnmatchcase(
+        name.casefold(), pattern.casefold()
+    )
 ```
+
+**The exact match is kept as well, so folding only ever adds matches.** Folding alone loses two kinds of name an exact match found: a character class about case, such as `[!a-z]*` for `Foo.py` (folded, `foo.py` starts with a lowercase letter), and a letter that folds to more than one, such as `ß`, which folds to `ss`, so `?.txt` no longer matches `ß.txt`. Neither appeared in about 180 logged `list_files` and `find_files` calls, but trying the exact match first costs one string comparison per file and removes any case in which the change finds fewer files than before.
 
 - `find_files`: `and fnmatch.fnmatch(path.name, name_pattern)` becomes `and _matches_name(path.name, name_pattern)`.
 - `_search_candidates`: `if fnmatch.fnmatch(filename, file_pattern):` becomes `if _matches_name(filename, file_pattern):`.

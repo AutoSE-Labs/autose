@@ -306,8 +306,14 @@ def _matches_name(name: str, pattern: str) -> bool:
     a disk that ignores case itself. A person types `problems.md`; the file is
     `docs/PROBLEMS.md`. Both sides are folded here, on every platform, and
     `fnmatchcase` is used so `fnmatch` cannot fold them again per platform.
+
+    The exact, case-sensitive match is tried as well, so folding only ever
+    adds matches: `[!a-z]*` still finds `Foo.py`, and `?.txt` still finds
+    `ß.txt`, which folds to two letters (DR-074).
     """
-    return fnmatch.fnmatchcase(name.casefold(), pattern.casefold())
+    return fnmatch.fnmatchcase(name, pattern) or fnmatch.fnmatchcase(
+        name.casefold(), pattern.casefold()
+    )
 
 
 def _is_skipped(path: Path, root: Path) -> bool:

@@ -223,3 +223,15 @@ def test_search_files_file_pattern_ignores_case(workspace):
     (workspace.root / "app.py").write_text("value = 1\n", encoding="utf-8")
     result = search_files("value", file_pattern="*.PY", workspace=workspace)
     assert "app.py:1: value = 1" in result
+
+
+def test_find_files_still_finds_what_an_exact_match_found(workspace):
+    """DR-074: folding case only adds matches; it never loses an exact one.
+
+    `[!a-z]*` asks for a name not starting with a lowercase letter, and `ß`
+    folds to the two letters `ss`, so folding alone lost both of these.
+    """
+    (workspace.root / "Foo.py").write_text("", encoding="utf-8")
+    (workspace.root / "ß.txt").write_text("", encoding="utf-8")
+    assert "Foo.py" in find_files("[!a-z]*", workspace=workspace)
+    assert "ß.txt" in find_files("?.txt", workspace=workspace)
