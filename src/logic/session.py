@@ -327,13 +327,20 @@ def setup_from_config(config: AutoSEConfig, *, discover: bool = True) -> Session
         )
 
     runtimes = discover_local_runtimes(timeout=configured.discovery_timeout)
-    usable = next((runtime for runtime in runtimes if runtime.usable), None)
+    # A shared server is never picked on the user's behalf: it sends their
+    # requests and files off the machine, so it is offered, and chosen once.
+    usable = next(
+        (r for r in runtimes if r.usable and not get_provider(r.provider).shared), None
+    )
     if usable is None:
+        offer = shared_offer(runtimes)
         return SessionSetup(
             config=config,
             runtimes=runtimes,
             inference=configured,
-            warnings=(_no_runtime_message(runtimes),),
+            warnings=(
+                _shared_offer_message(offer) if offer else _no_runtime_message(runtimes),
+            ),
         )
 
     inference = replace(
@@ -1673,6 +1680,23 @@ def _unusable_reason(
     if registered.requires_api_key and not credentials.resolve(provider):
         return f"no API key is saved for {provider}"
     return str(error)
+
+
+def shared_offer(runtimes: tuple[DetectedRuntime, ...]) -> DetectedRuntime | None:
+    """A shared server that is serving a model, to offer when nothing local is."""
+    return next(
+        (r for r in runtimes if r.usable and get_provider(r.provider).shared), None
+    )
+
+
+def _shared_offer_message(offer: DetectedRuntime) -> str:
+    model = offer.models[0].name if offer.models else "a model"
+    return (
+        f"no model is running on this machine, but the {offer.provider} server at "
+        f"{offer.base_url} serves {model}, with nothing to install. Choose it in the "
+        "dashboard (`autose --web`) to use it; your requests and the files AutoSE "
+        "reads are then sent to that server."
+    )
 
 
 def _no_runtime_message(runtimes: tuple[DetectedRuntime, ...]) -> str:

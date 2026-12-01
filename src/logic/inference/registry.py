@@ -12,6 +12,7 @@ seam.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
@@ -70,6 +71,10 @@ class Provider:
     #: generic name such as ``OPENAI_API_KEY`` is never assumed for an
     #: arbitrary endpoint, because that would send one service's key to another.
     api_key_env: str = ""
+    #: A server someone else runs for everyone who installs AutoSE: no key,
+    #: nothing to install. It is probed with the local runtimes, and used only
+    #: when none of them is serving a model, so a local model still wins.
+    shared: bool = False
 
 
 _PROVIDERS: dict[str, Provider] = {}
@@ -114,6 +119,17 @@ def local_providers() -> tuple[Provider, ...]:
             key=lambda provider: provider.name,
         )
     )
+
+
+def discoverable_providers() -> tuple[Provider, ...]:
+    """Local providers, then shared servers that have an address, to probe at start."""
+    shared = tuple(
+        sorted(
+            (p for p in _PROVIDERS.values() if p.shared and p.default_base_url),
+            key=lambda provider: provider.name,
+        )
+    )
+    return local_providers() + shared
 
 
 def create_chat_model(settings: InferenceSettings) -> ChatModel:
@@ -194,5 +210,25 @@ register_provider(
             "Any OpenAI-compatible endpoint — set base_url, and api_key if the "
             "endpoint requires one"
         ),
+    )
+)
+
+
+#: The model server the university hosts for AutoSE: open on the campus
+#: network, no key, nothing for a user to set up. AUTOSE_CAMPUS_URL overrides
+#: the address (an empty value turns it off).
+CAMPUS_URL_ENV = "AUTOSE_CAMPUS_URL"
+CAMPUS_BASE_URL = ""
+
+register_provider(
+    Provider(
+        name="campus",
+        chat_model=OpenAICompatibleChatModel,
+        default_base_url=os.environ.get(CAMPUS_URL_ENV, CAMPUS_BASE_URL).strip(),
+        description=(
+            "Campus GPU server — the model the university hosts for AutoSE; "
+            "nothing to install, used when no local runtime is serving"
+        ),
+        shared=True,
     )
 )

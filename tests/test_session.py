@@ -15,7 +15,7 @@ from logic.inference.discovery import DetectedRuntime
 from logic.inference.registry import Provider, register_provider
 from logic.inference.settings import InferenceSettings
 from logic.limits import UNLIMITED
-from logic.session import Session, setup_from_config
+from logic.session import Session, setup_for_provider, setup_from_config, shared_offer
 from logic.tiers import CRAFT, FORGE, SPARK
 from logic.tuning import TierBounds, Tuning
 from tests.support.fakes import (
@@ -25,6 +25,7 @@ from tests.support.fakes import (
     calls,
     tool_call,
 )
+from tests.test_local_first import _serving
 
 _GEMMA = ModelInfo(
     name="gemma4:12b", context_length=262144, supports_tools=True, parameter_size="11.9B"
@@ -284,6 +285,50 @@ def test_an_explicitly_configured_model_is_used_without_probing(monkeypatch):
     assert setup.is_ready
     assert setup.inference.model == "chosen"
     assert probed == []
+
+
+def test_a_campus_server_is_offered_not_chosen(monkeypatch):
+    campus = DetectedRuntime(
+        provider="campus",
+        base_url="http://gpu.campus/v1",
+        reachable=True,
+        models=(ModelInfo(name="qwen3.5-9b", context_length=65536),),
+    )
+    monkeypatch.setattr("logic.session.discover_local_runtimes", lambda **kwargs: (campus,))
+    setup = setup_from_config(AutoSEConfig())
+    # It sends the person's code off their machine, so it is never picked for them.
+    assert not setup.is_ready
+    assert "qwen3.5-9b" in setup.warnings[0] and "sent to that server" in setup.warnings[0]
+    assert shared_offer(setup.runtimes) is campus
+
+
+def test_a_local_model_wins_over_the_campus_server(monkeypatch):
+    local = DetectedRuntime(
+        provider="ollama", base_url="http://localhost:11434/v1", reachable=True, models=(_GEMMA,)
+    )
+    campus = DetectedRuntime(
+        provider="campus",
+        base_url="http://gpu.campus/v1",
+        reachable=True,
+        models=(ModelInfo(name="qwen3.5-9b"),),
+    )
+    monkeypatch.setattr(
+        "logic.session.discover_local_runtimes", lambda **kwargs: (campus, local)
+    )
+    setup = setup_from_config(AutoSEConfig())
+    assert setup.is_ready and setup.inference.provider == "ollama"
+
+
+def test_choosing_the_campus_server_needs_no_key(monkeypatch):
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        _serving({"data": [{"id": "qwen3.5-9b", "max_model_len": 65536}]}),
+    )
+    setup = setup_for_provider(
+        AutoSEConfig(), "campus", "qwen3.5-9b", base_url="http://gpu.campus/v1"
+    )
+    assert setup.is_ready
+    assert setup.inference.api_key == "" and setup.inference.context_limit == 65536
 
 
 def test_discovery_fills_in_an_unconfigured_model(monkeypatch):
@@ -597,3 +642,12 @@ def test_an_assumed_small_window_warns_but_does_not_refuse(scripted, tmp_path):
         auto_classify=False,
     )
     assert session.run("hello").answer == "ran anyway"
+
+
+def test_the_header_names_a_server_off_this_machine():
+    from gui.bridge import _remote_host
+
+    assert _remote_host("http://localhost:11434/v1") == ""
+    assert _remote_host("http://127.0.0.1:8140/v1") == ""
+    assert _remote_host("http://[::1]:8000/v1") == ""
+    assert _remote_host("http://gpu.campus.example.edu:8000/v1") == "gpu.campus.example.edu"

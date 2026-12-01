@@ -18,7 +18,7 @@ from dataclasses import dataclass
 
 from ..errors import AutoSEError
 from .catalog import ModelInfo
-from .registry import Provider, create_model_catalog, local_providers
+from .registry import Provider, create_model_catalog, discoverable_providers
 from .settings import InferenceSettings
 
 __all__ = ["DetectedRuntime", "probe_runtime", "discover_local_runtimes"]
@@ -134,20 +134,25 @@ def probe_runtime(
 def discover_local_runtimes(
     *, timeout: float = 1.5, include_unreachable: bool = False
 ) -> tuple[DetectedRuntime, ...]:
-    """Probe every registered local provider at once.
+    """Probe every registered local provider, and any shared server, at once.
 
-    Results are ordered most-useful-first: runtimes actually serving models,
-    then those merely reachable, then (only if asked for) the rest.
+    Results are ordered most-useful-first: runtimes actually serving models
+    (a local one before a shared server), then those merely reachable, then
+    (only if asked for) the rest.
     """
-    providers = local_providers()
+    providers = discoverable_providers()
     if not providers:
         return ()
     with ThreadPoolExecutor(max_workers=len(providers)) as pool:
         results = list(
             pool.map(lambda provider: probe_runtime(provider, timeout=timeout), providers)
         )
+    shared = {provider.name for provider in providers if provider.shared}
     if not include_unreachable:
         results = [runtime for runtime in results if runtime.reachable]
     return tuple(
-        sorted(results, key=lambda r: (not r.usable, not r.reachable, r.provider))
+        sorted(
+            results,
+            key=lambda r: (not r.usable, r.provider in shared, not r.reachable, r.provider),
+        )
     )

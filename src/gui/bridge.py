@@ -94,6 +94,7 @@ from logic.session import (
     serves_requested_window,
     setup_for_provider,
     setup_from_config,
+    shared_offer,
 )
 from logic.tiers import SPARK, is_tier
 from logic.user_config import save_default_inference, user_config_dir
@@ -534,6 +535,10 @@ class SessionBridge:
             self._problem = setup.warnings[0] if setup.warnings else (
                 "no local runtime is serving a model"
             )
+            if shared_offer(setup.runtimes) is not None:
+                # The setup screen shows the offer itself; the CLI's wording
+                # ("choose it in the dashboard") would point at this screen.
+                self._problem = "no model is running on this machine"
             return
         record: SessionRecord | None = None
         if resume:
@@ -877,6 +882,7 @@ class SessionBridge:
             "version": __version__,
             "ready": session is not None,
             "problem": self._problem,
+            "offer": self._offer_payload() if session is None else None,
             "workspace": str(self._config.resolve_workspace_root()),
             "config_source": str(self._config.source) if self._config.source else "",
             "sequence": sequence,
@@ -901,6 +907,9 @@ class SessionBridge:
             ],
             "provider": inference.provider if inference else "",
             "base_url": inference.base_url if inference else "",
+            # Where requests leave this machine for, so the header never says
+            # "no cloud" while code goes to a shared or hosted server.
+            "remote_host": _remote_host(inference.base_url if inference else ""),
             "model": inference.model if inference else "",
             # What a new session starts on (DR-036); the focused one may differ.
             "default": self._default_payload(),
@@ -1745,6 +1754,20 @@ class SessionBridge:
         self._broadcast_state()
         return {**self.providers(), "saved_to": str(saved)}
 
+    def _offer_payload(self) -> dict[str, Any] | None:
+        """The shared server to offer on the setup screen, when one is serving."""
+        from logic.inference.registry import get_provider
+        setup = self._setup
+        offer = shared_offer(setup.runtimes) if setup is not None else None
+        if offer is None or not offer.models:
+            return None
+        return {
+            "provider": offer.provider,
+            "base_url": offer.base_url,
+            "model": offer.models[0].name,
+            "description": get_provider(offer.provider).description,
+        }
+
     def _registered(self, provider: str) -> str:
         name = (provider or "").strip().lower()
         if not name:
@@ -2534,6 +2557,19 @@ class SessionBridge:
                 f"({names}) — stop them or wait",
                 status=409,
             )
+
+
+def _remote_host(base_url: str) -> str:
+    """The host requests go to when it is not this machine, else ``""``."""
+    from urllib.parse import urlsplit
+
+    try:
+        host = (urlsplit(base_url).hostname or "").lower()
+    except ValueError:
+        return ""
+    if not host or host == "localhost" or host.startswith("127.") or host == "::1":
+        return ""
+    return host
 
 
 def _apply_overrides(fresh: AutoSEConfig, previous: AutoSEConfig) -> AutoSEConfig:

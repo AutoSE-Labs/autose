@@ -838,7 +838,20 @@ function adoptState() {
   if (!state.ready) {
     el("setup-problem").textContent = state.problem || "No runtime is serving a model.";
   }
+  renderSetupOffer();
   renderSetupWarnings();
+}
+
+/* A shared server (the campus GPU) offered when nothing runs locally. It is
+ * never chosen silently: it sends the person's code off their machine. */
+let setupOffer = null;
+function renderSetupOffer() {
+  setupOffer = (!state.ready && state.offer) || null;
+  el("setup-offer").hidden = !setupOffer;
+  if (setupOffer) {
+    el("setup-offer-model").textContent = setupOffer.model;
+    el("setup-offer-where").textContent = `${setupOffer.provider} server at ${setupOffer.base_url}`;
+  }
 }
 
 /* Standing configuration problems, shown until they stop being true.
@@ -1034,9 +1047,11 @@ function renderStatus() {
       "auto-approve"
     );
   } else {
-    dom.stamp.textContent = "Local · no cloud";
+    dom.stamp.textContent = state.remote_host ? `Sends to ${state.remote_host}` : "Local · no cloud";
     dom.stamp.classList.remove("auto-approve");
-    dom.stamp.title = `These tools always ask first: ${(state.gated_tools || []).join(", ")}.`;
+    dom.stamp.title = (state.remote_host
+      ? `Your requests and the files AutoSE reads go to ${state.remote_host}. `
+      : "") + `These tools always ask first: ${(state.gated_tools || []).join(", ")}.`;
     if (state.require_edit_approval) {
       toast("This workspace asks before every file write.", "", "edit-approval");
     }
@@ -3160,6 +3175,14 @@ el("open-tips").addEventListener("focus", showTipPopup);
 el("open-tips").addEventListener("blur", hideTipPopup);
 el("setup-doctor").addEventListener("click", openDoctor);
 el("setup-retry").addEventListener("click", () => post("/api/reload", {}));
+el("setup-offer-use").addEventListener("click", () => {
+  if (!setupOffer) return;
+  post(
+    "/api/providers",
+    { action: "set_default", provider: setupOffer.provider, model: setupOffer.model, base_url: setupOffer.base_url },
+    "Using " + setupOffer.model,
+  );
+});
 el("setup-connect").addEventListener("submit", (event) => {
   event.preventDefault();
   post("/api/connect", { base_url: el("setup-url").value, model: el("setup-model").value }, "Connected");

@@ -164,6 +164,12 @@
       <span class="eyebrow"><span class="tick"></span>Setup</span>
       <h2>No model found</h2>
       <p class="overlay-lede" id="setup-problem"></p>
+      <div class="setup-offer" id="setup-offer" hidden>
+        <p><strong id="setup-offer-model"></strong> is available from the
+          <span id="setup-offer-where"></span>, with nothing to install.
+          If you choose it, your requests and the files AutoSE reads are sent to that server.</p>
+        <button class="primary-button" id="setup-offer-use" type="button">Use this model</button>
+      </div>
       <div class="setup-hint">
         <p>I looked for Ollama, LM Studio, vLLM and llama.cpp on this machine, and none was serving.</p>
         <pre><code>ollama serve
