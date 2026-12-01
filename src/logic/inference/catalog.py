@@ -152,10 +152,14 @@ class LoadedWindowReader(Protocol):
 
 
 class OpenAICompatibleCatalog:
-    """Enumerates via ``GET {base_url}/models`` — names only.
+    """Enumerates via ``GET {base_url}/models`` — names, and the window when told.
 
     The floor every OpenAI-compatible provider can meet. A runtime that
-    publishes more registers a richer catalog instead.
+    publishes more registers a richer catalog instead. vLLM adds
+    ``max_model_len`` to each entry: the window it was started with and
+    serves for every request, so it is an observation, not a model maximum
+    (DR-022) — without it, a hosted vLLM ran with no context budget at all
+    unless each user set ``context_limit`` by hand.
     """
 
     def __init__(self, settings: InferenceSettings) -> None:
@@ -174,11 +178,20 @@ class OpenAICompatibleCatalog:
         if not isinstance(entries, list):
             return ()
         models = [
-            ModelInfo(name=str(entry["id"]))
+            _openai_model(entry)
             for entry in entries
             if isinstance(entry, dict) and entry.get("id")
         ]
         return tuple(sorted(models, key=lambda model: model.name))
+
+
+def _openai_model(entry: dict) -> ModelInfo:
+    served = entry.get("max_model_len")
+    if isinstance(served, int) and not isinstance(served, bool) and served > 0:
+        return ModelInfo(
+            name=str(entry["id"]), context_length=served, context_length_measured=True
+        )
+    return ModelInfo(name=str(entry["id"]))
 
 
 def fetch_json(

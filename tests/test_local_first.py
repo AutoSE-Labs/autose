@@ -262,6 +262,17 @@ def test_the_openai_compatible_catalog_returns_bare_names(monkeypatch):
     assert models[0].context_length is None
 
 
+def test_a_vllm_server_reports_the_window_it_serves(monkeypatch):
+    # vLLM adds max_model_len: the window it was started with, not the
+    # model's maximum, so it can be the budget (DR-022).
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        _serving({"data": [{"id": "qwen3.5-9b", "max_model_len": 131072}]}),
+    )
+    (model,) = OpenAICompatibleCatalog(InferenceSettings()).list_models()
+    assert model.context_length == 131072 and model.context_length_measured
+
+
 def test_a_model_description_is_readable():
     described = ModelInfo(
         name="gemma4:12b",
