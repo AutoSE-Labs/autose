@@ -11,6 +11,7 @@ It is generated/maintained separately from the application code on `main`.
 |------|---------|
 | `index.html` / `styles.css` / `main.js` | The home page: what AutoSE does, how it works, editions and install. |
 | `research.html` | The research behind AutoSE. |
+| `media.html` | Press coverage of AutoSE. |
 | `theme.css` | Colour and type tokens, the same as the dashboard's: light drafting paper and Catppuccin Mocha dark. |
 | `demo.js` / `demo.css` | The "Try it" demo: a scripted session that runs in the page. |
 | `favicon.svg` / `favicon.ico` / `apple-touch-icon.png` / `og-image.png` | The AutoSE pen-nib mark and the social preview image. |
