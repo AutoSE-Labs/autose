@@ -592,6 +592,19 @@ select {
   opacity: 0.75;
 }
 
+/* One model: a badge that opens Settings, not a dropdown with nothing in it. */
+.machine.single {
+  cursor: pointer;
+}
+
+.machine.single select {
+  appearance: none;
+  -webkit-appearance: none;
+  opacity: 1;
+  pointer-events: none;
+  cursor: pointer;
+}
+
 .machine select option {
   color: var(--text);
   background: var(--sheet);

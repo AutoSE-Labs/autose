@@ -933,6 +933,13 @@ function renderHeader() {
   }
   dom.model.value = `${current.provider}|${current.model}`;
   dom.model.disabled = !state.ready || state.running || dom.model.options.length < 2;
+  // One model and nothing to pick: the badge says what is in use, and a click
+  // goes where another server can be added instead of doing nothing.
+  const single = state.ready && !state.running && dom.model.options.length < 2;
+  el("status-model").classList.toggle("single", single);
+  el("status-model").title = single
+    ? `${current.model} is the only model available. Click to connect another server.`
+    : "The model AutoSE thinks with";
 
   // DR-031: a session running is no reason not to open another one. The only
   // thing that closes this button is the desk being full.
@@ -3105,6 +3112,11 @@ dom.tier.addEventListener("click", (event) => {
   post("/api/tier", { tier: choice.dataset.tier, session: focusId() });
 });
 
+el("status-model").addEventListener("click", (event) => {
+  if (!el("status-model").classList.contains("single")) return;
+  event.preventDefault();
+  openSettings();
+});
 dom.model.addEventListener("change", () => {
   const [provider, ...rest] = dom.model.value.split("|");
   post("/api/model", { model: rest.join("|"), provider, session: focusId() });
