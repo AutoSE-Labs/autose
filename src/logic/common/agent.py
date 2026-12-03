@@ -208,6 +208,9 @@ _ELAPSED_TIME = re.compile(
     r"|\b\d{1,2}:\d{2}:\d{2}(?:\.\d+)?\b"
 )
 
+#: Any run of digits: in an error message, an id or a count (DR-084).
+_ANY_NUMBER = re.compile(r"\d+")
+
 _REPEATED_CALL_NOTICE = (
     "Refused: you already called {tool}({args}) {count} times this turn and "
     "the result cannot have changed — you have not written to the workspace "
@@ -1166,6 +1169,12 @@ class BaseAgent:
         # Test runners print how long they took; a rerun that differs only
         # there taught nothing new.
         content = _ELAPSED_TIME.sub("<time>", content)
+        if _is_error_result(content):
+            # An error that differs only in a number teaches nothing new: a
+            # model asking for process p473, then p474, ... gets a
+            # fresh-looking error every round, and without this the
+            # no-progress guard never trips (DR-084).
+            content = _ANY_NUMBER.sub("<n>", content)
         digest = hashlib.sha256(
             f"{call.name}\x00{content}".encode(errors="replace")
         ).hexdigest()

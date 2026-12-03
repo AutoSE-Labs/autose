@@ -16,10 +16,16 @@ import ssl
 import time
 import urllib.error
 import urllib.request
+import zlib
 from collections.abc import Iterator
 from typing import Any
 
-from ..errors import InferenceError, InferenceTimeoutError, ProviderContextLengthError
+from ..errors import (
+    InferenceError,
+    InferenceTimeoutError,
+    MalformedToolCallError,
+    ProviderContextLengthError,
+)
 from .settings import InferenceSettings
 from .types import CompletionResult, StreamChunk, ToolCall, Usage
 
@@ -260,6 +266,17 @@ class OpenAICompatibleChatModel:
                     if chunk is None:
                         continue
                     content, reasoning = accumulator.absorb(chunk)
+                    loop = accumulator.repeating()
+                    if loop:
+                        # Stopped here, not at the output cap: the agent
+                        # loop asks again through DR-039's malformed-call
+                        # retry instead of waiting minutes for 8K tokens of
+                        # the same line (DR-084).
+                        raise MalformedToolCallError(
+                            "the reply was stopped because it kept repeating "
+                            f"itself ({loop}). Keep commands short: generate "
+                            "many cases with a loop instead of writing each one out"
+                        )
                     if content or reasoning:
                         streamed = True
                         yield StreamChunk(content=content, reasoning=reasoning)
@@ -468,6 +485,17 @@ class OpenAICompatibleChatModel:
         return payload if isinstance(payload, dict) else None
 
 
+#: A streamed reply is checked for a runaway loop once it has this many
+#: characters of text and tool arguments, and again every
+#: `_REPEAT_CHECK_EVERY` characters after that (DR-084).
+_REPEAT_WINDOW = 1500
+_REPEAT_CHECK_EVERY = 300
+#: The latest window compressing below this share of its size is a loop.
+#: Ordinary code, prose and commands compress to about 0.3-0.5; a model
+#: writing one line over and over with a counter in it, below 0.1.
+_REPEAT_RATIO = 0.12
+
+
 class _StreamAccumulator:
     """Reassembles a streamed turn — content and tool calls — from SSE deltas.
 
@@ -484,6 +512,27 @@ class _StreamAccumulator:
         self._calls: dict[int, dict[str, str]] = {}
         self._finish_reason = ""
         self._usage = Usage()
+        self._checked_at = 0
+
+    def repeating(self) -> str:
+        """A short sample of the reply when it has started repeating itself.
+
+        Returns "" when it has not, or when it is too soon to tell. Reasoning
+        is left out: it is not run, and the cap still bounds it.
+        """
+        written = sum(len(part) for part in self._content) + sum(
+            len(slot["arguments"]) for slot in self._calls.values()
+        )
+        if written < _REPEAT_WINDOW or written - self._checked_at < _REPEAT_CHECK_EVERY:
+            return ""
+        self._checked_at = written
+        recent = (
+            "".join(self._content)
+            + "".join(slot["arguments"] for slot in self._calls.values())
+        )[-_REPEAT_WINDOW:].encode("utf-8", "replace")
+        if len(zlib.compress(recent, 6)) >= _REPEAT_RATIO * len(recent):
+            return ""
+        return " ".join(recent[-120:].decode("utf-8", "replace").split())
 
     def absorb(self, payload: dict) -> tuple[str, str]:
         """Fold one chunk in, returning its ``(content, reasoning)`` deltas."""

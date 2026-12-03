@@ -502,6 +502,34 @@ def test_respelling_a_path_does_not_dodge_the_repeat_tally(workspace):
     ]
 
 
+def test_errors_that_differ_only_in_a_number_are_a_stall(workspace):
+    """DR-084: a model asking for p473, then p474, ... gets a fresh-looking
+    error every round. The number is not news; the loop is a stall."""
+    script = [
+        calls(tool_call("read_file", path=f"job{index}.log"), content="checking")
+        for index in range(60)
+    ]
+    agent, events = _stalling_agent(workspace, script)
+    result = agent.run("look at the job logs")
+
+    assert result.stop_reason == "stalled"
+    assert result.rounds < 10
+    assert events.of_type("agent_stalled")
+
+
+def test_errors_that_say_different_things_are_still_progress(workspace):
+    names = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta"]
+    script = [
+        calls(tool_call("read_file", path=f"{name}.txt"), content="checking")
+        for name in names
+    ] + [answer("none of them exist")]
+    agent, events = _stalling_agent(workspace, script)
+    result = agent.run("which of these files exist?")
+
+    assert result.stop_reason == "answered"
+    assert not events.of_type("agent_stalled")
+
+
 def test_genuine_work_in_many_rounds_is_never_called_a_stall(workspace):
     """The case DR-030 lifted the cap for must survive the new guard."""
     for index in range(40):

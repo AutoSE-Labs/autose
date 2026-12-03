@@ -38,6 +38,14 @@ class Workspace:
         workspace is rejected on the strength of its target, not its location.
         """
         candidate = Path(path)
+        if not candidate.is_absolute() and not (self.root / candidate).exists():
+            # A small model often writes the workspace's own absolute path
+            # without its leading "/" ("home/me/proj/app.py"). Read as
+            # relative, that is a new nested copy of the whole path inside the
+            # workspace; what was meant is the file in the workspace (DR-084).
+            rooted = Path("/") / candidate
+            if rooted == self.root or self.root in rooted.parents:
+                candidate = rooted
         resolved = (
             candidate.resolve(strict=False)
             if candidate.is_absolute()

@@ -9,6 +9,7 @@ import re
 import socket
 import ssl
 import urllib.error
+from pathlib import Path
 
 import pytest
 
@@ -16,6 +17,7 @@ from logic.errors import (
     ConfigurationError,
     InferenceError,
     InferenceTimeoutError,
+    MalformedToolCallError,
     ProviderContextLengthError,
 )
 from logic.inference import (
@@ -405,6 +407,48 @@ def test_malformed_sse_lines_are_skipped(monkeypatch):
         "urllib.request.urlopen", lambda request, timeout=None: _sse_response(lines)
     )
     assert list(OpenAICompatibleChatModel(_settings()).stream([]))[-1].result.content == "ok"
+
+
+def _streamed_arguments(text: str, piece: int = 40) -> list[str]:
+    """SSE lines streaming *text* as one tool call's arguments, *piece* chars at a time."""
+    lines = [
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1",'
+        '"function":{"name":"run_command","arguments":""}}]}}]}'
+    ]
+    for start in range(0, len(text), piece):
+        delta = {"tool_calls": [{"index": 0, "function": {"arguments": text[start : start + piece]}}]}
+        lines.append("data: " + json.dumps({"choices": [{"delta": delta}]}))
+    lines += ['data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}', "data: [DONE]"]
+    return lines
+
+
+def test_a_reply_repeating_itself_is_stopped_long_before_the_cap(monkeypatch):
+    """DR-084: one line written over and over, a counter the only change, is
+    cut off within a few thousand characters as a malformed call, so DR-039's
+    retry asks again instead of waiting for the output cap."""
+    # The shape of a real runaway: test rows padded with the same digits.
+    looping = "".join(
+        f"    ('Abc{'1234567890' * 10}', False),  # case {i}\\n" for i in range(600)
+    )
+    lines = _streamed_arguments(looping)
+    monkeypatch.setattr("urllib.request.urlopen", lambda request, timeout=None: _sse_response(lines))
+    seen: list[object] = []
+    with pytest.raises(MalformedToolCallError, match="kept repeating itself"):
+        for chunk in OpenAICompatibleChatModel(_settings()).stream([]):
+            seen.append(chunk)
+    assert len(looping) > 60000  # the cap would have let all of it through
+
+
+def test_a_long_ordinary_reply_is_not_mistaken_for_a_loop(monkeypatch):
+    import logic.inference.openai_compatible as source_module
+
+    code = Path(source_module.__file__).read_text(encoding="utf-8")[:12000]
+    monkeypatch.setattr(
+        "urllib.request.urlopen",
+        lambda request, timeout=None: _sse_response(_streamed_arguments(json.dumps({"command": code}))),
+    )
+    final = list(OpenAICompatibleChatModel(_settings()).stream([]))[-1].result
+    assert final.tool_calls[0].arguments == {"command": code}
 
 
 def test_usage_defaults_to_zero_when_a_provider_omits_it():

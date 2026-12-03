@@ -16,6 +16,26 @@ def test_absolute_path_inside_root_is_allowed(workspace):
     assert workspace.resolve(str(inside)) == inside
 
 
+def test_the_workspace_path_without_its_leading_slash_means_the_workspace(workspace):
+    # DR-084: "home/me/proj/app.py" for a workspace at /home/me/proj is the
+    # workspace's app.py, not a new home/me/proj/ folder nested inside it.
+    slipped = str(workspace.root / "app.py").lstrip("/")
+    assert workspace.resolve(slipped) == workspace.root / "app.py"
+    assert workspace.resolve(str(workspace.root).lstrip("/")) == workspace.root
+
+
+def test_a_real_folder_with_that_name_still_wins(workspace):
+    slipped = str(workspace.root / "app.py").lstrip("/")
+    nested = workspace.root / slipped
+    nested.parent.mkdir(parents=True)
+    nested.write_text("x")
+    assert workspace.resolve(slipped) == nested
+
+
+def test_a_slash_less_path_outside_the_workspace_stays_relative(workspace):
+    assert workspace.resolve("etc/passwd") == workspace.root / "etc" / "passwd"
+
+
 def test_parent_traversal_is_refused(workspace):
     with pytest.raises(WorkspaceEscapeError):
         workspace.resolve("../outside.txt")

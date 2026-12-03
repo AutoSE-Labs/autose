@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from logic.common.tools.filesystem import (
     READ_FILE_DEFAULT_MAX_LINES,
     find_files,
@@ -96,7 +98,52 @@ def test_run_command_reports_a_failing_exit_code(workspace):
 def test_run_command_refuses_absolute_paths_parents_and_cd(workspace):
     assert "absolute path" in run_command("cat /etc/passwd", workspace=workspace)
     assert "parent path" in run_command("cat ../secret", workspace=workspace)
-    assert "may not change directories" in run_command("cd sub && ls", workspace=workspace)
+    assert "outside the workspace" in run_command("cd .. && ls", workspace=workspace)
+    assert "outside the workspace" in run_command("cd && ls", workspace=workspace)
+
+
+def test_run_command_allows_a_cd_that_stays_inside(workspace):
+    (workspace.root / "sub").mkdir()
+    (workspace.root / "sub" / "f.txt").write_text("hi", encoding="utf-8")
+    assert "f.txt" in run_command("cd sub && ls", workspace=workspace)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'python3 -c "print(10 / 2)"',
+        "sed -n '/def /p' a.py",
+        'grep -rn "/api" .',
+        "python3 - <<'EOF'\nprint(10 / 2)\nx = '/'\nEOF",
+        "git log main..HEAD",
+    ],
+)
+def test_text_that_only_looks_like_a_path_is_not_refused(workspace, command):
+    """DR-084: a path is judged by where it lands, not by a slash in the text."""
+    from logic.common.tools.shell import refuse_escaping_command
+
+    assert refuse_escaping_command(command, root=workspace.root) is None
+
+
+def test_a_path_hidden_after_an_operator_or_option_is_still_found(workspace):
+    assert "absolute path" in run_command("cat</etc/passwd", workspace=workspace)
+    assert "absolute path" in run_command("ls --file=/etc/hosts", workspace=workspace)
+    assert "parent path" in run_command("cat a/../../x", workspace=workspace)
+
+
+def test_an_absolute_path_inside_the_workspace_is_allowed(workspace):
+    (workspace.root / "f.txt").write_text("inside", encoding="utf-8")
+    assert "inside" in run_command(f"cat {workspace.root}/f.txt", workspace=workspace)
+
+
+def test_a_command_gets_no_terminal_input_and_survives_non_utf8_output(workspace):
+    """DR-084: an interactive program does not wait on AutoSE's keyboard, and
+    bytes that are not UTF-8 are shown rather than crashing the call."""
+    (workspace.root / "b.bin").write_bytes(b"ok \xff\xfe end\n")
+    assert "ok" in run_command("cat b.bin", workspace=workspace)
+    assert "EOF" in run_command(
+        "python3 -c \"input()\" 2>&1 || echo EOF", workspace=workspace
+    )
 
 
 def test_run_command_refuses_root_globs_and_double_slashes(workspace):
