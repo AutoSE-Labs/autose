@@ -148,7 +148,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.doctor:
         from .doctor import print_report
 
-        return print_report()
+        return print_report(config_path=args.config, workspace=args.workspace)
 
     if args.sessions:
         from .app import print_sessions

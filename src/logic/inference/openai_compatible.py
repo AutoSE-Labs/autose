@@ -410,6 +410,15 @@ class OpenAICompatibleChatModel:
                 final = InferenceError(f"inference backend returned HTTP {exc.code}")
                 raise _TransientInferenceError(final) from exc
             self._raise_for_http_error(exc)
+            if exc.code in (401, 403):
+                raise InferenceError(
+                    f"inference backend returned HTTP {exc.code}: "
+                    + (
+                        "it refused the API key. Check AUTOSE_API_KEY, or the key saved in the dashboard."
+                        if self._settings.api_key
+                        else "the server needs an API key. Set AUTOSE_API_KEY, or add it in the dashboard."
+                    )
+                ) from exc
             raise InferenceError(f"inference backend returned HTTP {exc.code}") from exc
         # Any OSError: a connection dropped while the body was being read
         # arrives unwrapped, not as a URLError (DR-078, DR-082).

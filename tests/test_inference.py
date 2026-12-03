@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import errno
 import io
 import json
@@ -277,6 +279,25 @@ def test_other_http_errors_stay_generic_inference_errors(monkeypatch):
     with pytest.raises(InferenceError) as excinfo:
         OpenAICompatibleChatModel(_settings()).complete([])
     assert not isinstance(excinfo.value, ProviderContextLengthError)
+
+
+@pytest.mark.parametrize(
+    ("key", "says"),
+    [("", "needs an API key"), ("wrong-key", "refused the API key")],
+)
+def test_a_refused_request_says_what_to_do_about_the_key(monkeypatch, key, says):
+    """A vLLM started with --api-key answers 401; "HTTP 401" alone helps nobody."""
+
+    def fake_urlopen(request, timeout=None):
+        raise _http_error(401, '{"error":"Unauthorized"}')
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    settings = replace(_settings(), api_key=key)
+    with pytest.raises(InferenceError, match=says) as excinfo:
+        OpenAICompatibleChatModel(settings).complete([])
+    assert "AUTOSE_API_KEY" in str(excinfo.value)
+    if key:
+        assert key not in str(excinfo.value)
 
 
 #: What OpenCode Go returned on 2026-11-20 when eleven runs started at once.
