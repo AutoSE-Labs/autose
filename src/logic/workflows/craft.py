@@ -1,11 +1,10 @@
-"""The `craft` tier: Plan → Execute → Validate (DR-003).
+"""The `craft` tier: Plan → Execute (DR-003, DR-083).
 
 The tier for anything that needs a plan — a feature, a bug fix, a change
 across many files. It is a stage list handed to the shared staged runner.
 
-Validation may send work back to Plan or Execute, bounded by DR-009's caps.
-There is no Design stage to return to; a validator asking for one is routed
-to Execute.
+There is no separate Validate stage (DR-083): Execute checks its own work
+before it finishes, by running it.
 """
 
 from __future__ import annotations
@@ -13,11 +12,11 @@ from __future__ import annotations
 from ..tiers import CRAFT
 from .base import register_workflow
 from .staged import StagedWorkflow, WorkflowBounds
-from .stages import EXECUTE, PLAN, VALIDATE
+from .stages import EXECUTE, PLAN
 
 __all__ = ["CraftWorkflow", "CRAFT_STAGES"]
 
-CRAFT_STAGES: tuple[str, ...] = (PLAN, EXECUTE, VALIDATE)
+CRAFT_STAGES: tuple[str, ...] = (PLAN, EXECUTE)
 
 
 class CraftWorkflow(StagedWorkflow):

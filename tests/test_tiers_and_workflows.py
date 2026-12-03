@@ -39,7 +39,7 @@ def test_every_tier_has_a_spec():
 
 def test_the_workflow_shapes_match_the_decision():
     assert TIER_SPECS[SPARK].stages == ()
-    assert TIER_SPECS[CRAFT].stages == ("plan", "execute", "validate")
+    assert TIER_SPECS[CRAFT].stages == ("plan", "execute")
     assert not TIER_SPECS[SPARK].is_multi_stage
     assert TIER_SPECS[CRAFT].is_multi_stage
 
@@ -49,7 +49,7 @@ def test_forge_is_a_tier_with_a_design_stage_in_front():
     assert is_tier("forge")
     assert normalise_tier("forge") == FORGE
     assert supports_tier("forge")
-    assert TIER_SPECS[FORGE].stages == ("design", "plan", "execute", "validate")
+    assert TIER_SPECS[FORGE].stages == ("design", "plan", "execute")
 
 
 def test_classification_failure_lands_on_the_middle_tier():

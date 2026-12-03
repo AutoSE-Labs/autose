@@ -82,16 +82,16 @@ TIER_SPECS: Mapping[str, TierSpec] = {
     ),
     CRAFT: TierSpec(
         name=CRAFT,
-        summary="Plan then Execute then Validate — the everyday pipeline.",
-        stages=("plan", "execute", "validate"),
+        summary="Plan then Execute — the everyday pipeline.",
+        stages=("plan", "execute"),
         classifier_hint=(
             "implement a feature or fix a bug, typically touching a handful of files"
         ),
     ),
     FORGE: TierSpec(
         name=FORGE,
-        summary="Design then Plan then Execute then Validate, with loopback.",
-        stages=("design", "plan", "execute", "validate"),
+        summary="Design then Plan then Execute.",
+        stages=("design", "plan", "execute"),
         classifier_hint=(
             "architecture or workflow-level work, a change spanning many files, or a "
             "task requiring significant independent design decisions"

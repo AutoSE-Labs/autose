@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import itertools
 
-import pytest
-
 from logic.common.events import RecordingEventSink
 from logic.common.workspace import Workspace
 from logic.errors import IterationBudgetExhausted, TimeBudgetExhausted
@@ -20,6 +18,12 @@ from logic.workflows.stages import EXECUTE, PLAN, STAGES, VALIDATE
 from tests.support.fakes import RecordingApprovalGate, ScriptedChatModel
 
 # -- artifact builders --------------------------------------------------------
+
+
+def _validating() -> StagedWorkflow:
+    """The Validate machinery no tier runs since DR-083, kept until that is
+    confirmed on a local model; these tests cover it directly."""
+    return StagedWorkflow(CRAFT, (PLAN, EXECUTE, VALIDATE))
 
 
 def plan(*ids: str) -> str:
@@ -62,26 +66,36 @@ def _request(tmp_path, script, *, events=None, gate=None) -> WorkflowRequest:
 # -- the happy path -------------------------------------------------------------
 
 
-def test_craft_runs_plan_execute_validate_and_completes(tmp_path):
-    request = _request(
-        tmp_path, [plan("R1", "R2"), execute("R1", "R2"), validate("R1", "R2")]
-    )
+def test_craft_runs_plan_then_execute_and_completes(tmp_path):
+    """DR-083: no Validate stage — the run ends once Execute reports."""
+    request = _request(tmp_path, [plan("R1", "R2"), execute("R1", "R2")])
     outcome = CraftWorkflow().run(request)
     assert outcome.succeeded
     assert outcome.stop_reason == "completed"
+    assert set(outcome.artifacts) == {"plan", "execution_summary"}
+    assert [step["stage"] for step in outcome.route] == ["plan", "execute"]
+    assert "2 implemented" in outcome.answer
+
+
+def test_a_validation_stage_still_runs_when_a_workflow_lists_it(tmp_path):
+    request = _request(
+        tmp_path, [plan("R1", "R2"), execute("R1", "R2"), validate("R1", "R2")]
+    )
+    outcome = _validating().run(request)
+    assert outcome.succeeded
     assert set(outcome.artifacts) == {"plan", "execution_summary", "validation_report"}
 
 
 def test_usage_is_accumulated_across_every_stage(tmp_path):
     request = _request(tmp_path, [plan("R1"), execute("R1"), validate("R1")])
-    outcome = CraftWorkflow().run(request)
+    outcome = _validating().run(request)
     assert outcome.usage.total_tokens == 3 * (5 + 1)
 
 
 def test_the_ledger_is_stripped_from_the_stored_artifact(tmp_path):
     """DR-004: RequestMemory owns the ledger; a second textual copy could drift."""
     request = _request(tmp_path, [plan("R1"), execute("R1"), validate("R1")])
-    outcome = CraftWorkflow().run(request)
+    outcome = _validating().run(request)
     assert "REQUIREMENTS STATUS" not in outcome.artifacts["plan"]
     assert "The plan." in outcome.artifacts["plan"]
 
@@ -90,7 +104,7 @@ def test_each_stage_receives_the_prior_stages_artifacts(tmp_path):
     model = ScriptedChatModel(
         [_answer(t) for t in (plan("R1"), execute("R1"), validate("R1"))]
     )
-    CraftWorkflow().run(
+    _validating().run(
         WorkflowRequest(
             prompt="p",
             workspace=Workspace.at(tmp_path),
@@ -108,7 +122,7 @@ def test_craft_never_mentions_a_design_document_it_has_no_stage_for(tmp_path):
     model = ScriptedChatModel(
         [_answer(t) for t in (plan("R1"), execute("R1"), validate("R1"))]
     )
-    CraftWorkflow().run(
+    _validating().run(
         WorkflowRequest(
             prompt="p",
             workspace=Workspace.at(tmp_path),
@@ -140,7 +154,7 @@ def test_a_claimed_pass_with_an_unverified_requirement_is_overridden(tmp_path):
         ],
         events=events,
     )
-    outcome = CraftWorkflow().run(request)
+    outcome = _validating().run(request)
     assert outcome.succeeded
 
     verdicts = events.of_type("validation_verdict")
@@ -169,7 +183,7 @@ def test_a_round_that_only_left_requirements_unchecked_is_re_validated(tmp_path)
         ],
         events=events,
     )
-    outcome = CraftWorkflow().run(request)
+    outcome = _validating().run(request)
 
     assert outcome.succeeded
     loopbacks = events.of_type("loopback")
@@ -193,7 +207,7 @@ def test_a_second_unchecked_round_in_a_row_goes_to_execute(tmp_path):
         [plan("R1"), execute("R1"), unchecked, unchecked, execute("R1"), validate("R1")],
         events=events,
     )
-    outcome = CraftWorkflow().run(request)
+    outcome = _validating().run(request)
 
     assert outcome.succeeded
     assert [event.data["target"] for event in events.of_type("loopback")] == [
@@ -218,7 +232,7 @@ def test_an_observed_failure_still_goes_to_execute(tmp_path):
         ],
         events=events,
     )
-    outcome = CraftWorkflow().run(request)
+    outcome = _validating().run(request)
 
     assert outcome.succeeded
     assert [event.data["target"] for event in events.of_type("loopback")] == [EXECUTE]
@@ -238,7 +252,7 @@ def test_every_requirement_verified_but_no_verdict_line_fails_closed(tmp_path):
         ],
         events=events,
     )
-    outcome = CraftWorkflow().run(request)
+    outcome = _validating().run(request)
     assert outcome.succeeded
     assert "VERDICT: PASS" in events.of_type("validation_verdict")[0].data["feedback"]
 
@@ -257,7 +271,7 @@ def test_a_validator_may_fail_a_round_with_every_requirement_verified(tmp_path):
         ],
         events=events,
     )
-    outcome = CraftWorkflow().run(request)
+    outcome = _validating().run(request)
     assert outcome.succeeded
     first = events.of_type("validation_verdict")[0]
     assert first.data["passed"] is False
@@ -277,7 +291,7 @@ def test_a_stage_that_invents_a_requirement_is_rejected_and_repaired(tmp_path):
         ],
         events=events,
     )
-    outcome = CraftWorkflow().run(request)
+    outcome = _validating().run(request)
     assert outcome.succeeded
     retries = events.of_type("stage_repaired")
     assert retries and "invented R9" in retries[0].data["reason"]
@@ -290,7 +304,7 @@ def test_a_stage_that_drops_a_requirement_is_rejected_and_repaired(tmp_path):
         [plan("R1", "R2"), execute("R1"), execute("R1", "R2"), validate("R1", "R2")],
         events=events,
     )
-    assert CraftWorkflow().run(request).succeeded
+    assert _validating().run(request).succeeded
     assert "dropped R2" in events.of_type("stage_repaired")[0].data["reason"]
 
 
@@ -301,7 +315,7 @@ def test_a_malformed_ledger_is_repaired_with_the_parser_complaint(tmp_path):
         ["a plan with no ledger", plan("R1"), execute("R1"), validate("R1")],
         events=events,
     )
-    assert CraftWorkflow().run(request).succeeded
+    assert _validating().run(request).succeeded
     assert "REQUIREMENTS STATUS" in events.of_type("stage_repaired")[0].data["reason"]
 
 
@@ -329,7 +343,7 @@ def test_a_rejected_stage_output_never_becomes_canonical_state(tmp_path):
         tmp_path,
         ["bad plan text with no ledger", plan("R1"), execute("R1"), validate("R1")],
     )
-    outcome = CraftWorkflow().run(request)
+    outcome = _validating().run(request)
     assert "bad plan text" not in outcome.artifacts["plan"]
 
 
@@ -379,7 +393,7 @@ def test_the_bounds_are_announced_when_the_workflow_starts(tmp_path):
     request = _request(
         tmp_path, [plan("R1"), execute("R1"), validate("R1")], events=events
     )
-    CraftWorkflow().run(request)
+    _validating().run(request)
     started = events.of_type("workflow_started")[0].data
     assert started["max_validation_iterations"] is None
     assert started["time_budget_seconds"] is None
@@ -416,9 +430,19 @@ def test_every_tier_is_unbounded_by_default_and_bounded_per_tier(tmp_path):
     assert tuning.spark.max_tool_rounds == UNLIMITED
 
 
-def test_a_workflow_without_a_validation_stage_is_refused():
-    with pytest.raises(ValueError, match="no validation stage"):
-        StagedWorkflow("craft", (PLAN, EXECUTE))
+def test_forge_has_no_validation_stage_either(tmp_path):
+    model = ScriptedChatModel([_answer(t) for t in ("Use a decorator.", plan("R1"), execute("R1"))])
+    outcome = ForgeWorkflow().run(
+        WorkflowRequest(
+            prompt="restructure retries",
+            workspace=Workspace.at(tmp_path),
+            model=model,
+            events=RecordingEventSink(),
+            approval_gate=RecordingApprovalGate(default=True),
+        )
+    )
+    assert outcome.succeeded
+    assert [step["stage"] for step in outcome.route] == ["design", "plan", "execute"]
 
 
 # -- loopback routing -------------------------------------------------------------
@@ -438,7 +462,7 @@ def test_loopback_returns_to_the_named_stage(tmp_path):
         ],
         events=events,
     )
-    assert CraftWorkflow().run(request).succeeded
+    assert _validating().run(request).succeeded
     assert events.of_type("loopback")[0].data["target"] == PLAN
 
 
@@ -455,7 +479,7 @@ def test_craft_routes_a_design_loopback_to_a_stage_it_actually_has(tmp_path):
         ],
         events=events,
     )
-    assert CraftWorkflow().run(request).succeeded
+    assert _validating().run(request).succeeded
     assert events.of_type("loopback")[0].data["target"] == EXECUTE
 
 
@@ -472,7 +496,7 @@ def test_a_retried_stage_is_told_what_it_already_tried(tmp_path):
             )
         ]
     )
-    CraftWorkflow().run(
+    _validating().run(
         WorkflowRequest(
             prompt="p",
             workspace=Workspace.at(tmp_path),
@@ -496,7 +520,7 @@ def test_the_validation_stage_has_no_edit_tool_in_its_schema(tmp_path):
     model = ScriptedChatModel(
         [_answer(t) for t in (plan("R1"), execute("R1"), validate("R1"))]
     )
-    CraftWorkflow().run(
+    _validating().run(
         WorkflowRequest(
             prompt="p",
             workspace=Workspace.at(tmp_path),
@@ -544,7 +568,7 @@ def test_files_changed_are_tracked_through_the_write_tools(tmp_path):
             _answer(validate("R1")),
         ]
     )
-    outcome = CraftWorkflow().run(
+    outcome = _validating().run(
         WorkflowRequest(
             prompt="p",
             workspace=Workspace.at(tmp_path),
@@ -584,7 +608,7 @@ def test_changed_files_are_structured_data_not_answer_prose(tmp_path):
             _answer(validate("R1")),
         ]
     )
-    outcome = CraftWorkflow().run(
+    outcome = _validating().run(
         WorkflowRequest(
             prompt="p",
             workspace=Workspace.at(tmp_path),
@@ -631,7 +655,7 @@ def test_validate_scratch_scripts_are_removed_and_not_reported(tmp_path):
         events=RecordingEventSink(),
         approval_gate=RecordingApprovalGate(default=True),
     )
-    outcome = CraftWorkflow().run(request)
+    outcome = _validating().run(request)
 
     assert outcome.succeeded
     assert not (tmp_path / VALIDATE_SCRATCH_DIRECTORY).exists()
@@ -689,7 +713,7 @@ def test_a_later_validation_pass_reruns_earlier_checks(tmp_path):
         events=RecordingEventSink(),
         approval_gate=RecordingApprovalGate(default=True),
     )
-    outcome = CraftWorkflow().run(request)
+    outcome = _validating().run(request)
 
     assert outcome.succeeded
     # Absent while the first pass ran, back for the pass after the loopback.
@@ -705,7 +729,7 @@ def test_one_approving_validation_ends_the_run(tmp_path):
     request = _request(
         tmp_path, [plan("R1"), execute("R1"), validate("R1")], events=events
     )
-    outcome = CraftWorkflow().run(request)
+    outcome = _validating().run(request)
 
     assert outcome.succeeded
     starts = [event.data["stage"] for event in events.of_type("stage_started")]
@@ -720,7 +744,7 @@ def test_the_outcome_carries_the_ledger_as_the_validator_left_it(tmp_path):
     request = _request(
         tmp_path, [plan("R1", "R2"), execute("R1", "R2"), validate("R1", "R2")]
     )
-    outcome = CraftWorkflow().run(request)
+    outcome = _validating().run(request)
     assert [item["id"] for item in outcome.requirements] == ["R1", "R2"]
     assert {item["status"] for item in outcome.requirements} == {"Verified"}
 
@@ -752,7 +776,7 @@ def test_an_approved_plan_goes_on_to_execute(tmp_path):
     from logic.workflows.review import PlanDecision
 
     reviewer = _ScriptedReviewer(PlanDecision.approve())
-    outcome = CraftWorkflow().run(
+    outcome = _validating().run(
         _reviewed(tmp_path, [plan("R1"), execute("R1"), validate("R1")], reviewer)
     )
     assert outcome.succeeded
@@ -770,7 +794,7 @@ def test_a_plan_sent_back_is_planned_again_with_the_reviewer_s_words(tmp_path):
     request = _reviewed(
         tmp_path, [plan("R1"), plan("R1"), execute("R1"), validate("R1")], reviewer
     )
-    outcome = CraftWorkflow().run(request)
+    outcome = _validating().run(request)
     assert outcome.succeeded
     assert [seen.pass_number for seen in reviewer.seen] == [1, 2]
     second_plan_prompt = request.model.requests[1]["messages"][-1]["content"]
@@ -784,7 +808,7 @@ def test_an_edited_plan_is_adopted_after_the_same_checks(tmp_path):
     request = _reviewed(
         tmp_path, [plan("R1"), execute("R1", "R2"), validate("R1", "R2")], reviewer
     )
-    outcome = CraftWorkflow().run(request)
+    outcome = _validating().run(request)
     assert outcome.succeeded
     assert [item["id"] for item in outcome.requirements] == ["R1", "R2"]
 
@@ -795,7 +819,7 @@ def test_an_edit_without_a_ledger_is_refused_and_asked_again(tmp_path):
     reviewer = _ScriptedReviewer(
         PlanDecision.edit("just do it"), PlanDecision.approve()
     )
-    outcome = CraftWorkflow().run(
+    outcome = _validating().run(
         _reviewed(tmp_path, [plan("R1"), execute("R1"), validate("R1")], reviewer)
     )
     assert outcome.succeeded
@@ -807,7 +831,7 @@ def test_stopping_at_plan_review_changes_nothing_and_is_not_a_success(tmp_path):
     from logic.workflows.review import PlanDecision
 
     reviewer = _ScriptedReviewer(PlanDecision.stop("not this approach"))
-    outcome = CraftWorkflow().run(
+    outcome = _validating().run(
         _reviewed(tmp_path, [plan("R1")], reviewer)
     )
     assert outcome.stop_reason == "cancelled"
@@ -816,7 +840,7 @@ def test_stopping_at_plan_review_changes_nothing_and_is_not_a_success(tmp_path):
 
 
 def test_without_a_reviewer_nothing_waits(tmp_path):
-    outcome = CraftWorkflow().run(
+    outcome = _validating().run(
         _request(tmp_path, [plan("R1"), execute("R1"), validate("R1")])
     )
     assert outcome.succeeded
@@ -836,7 +860,7 @@ def test_the_outcome_records_the_route_with_every_loopback(tmp_path):
             )
         ]
     )
-    outcome = CraftWorkflow().run(
+    outcome = _validating().run(
         WorkflowRequest(
             prompt="p",
             workspace=Workspace.at(tmp_path),

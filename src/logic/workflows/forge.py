@@ -1,4 +1,4 @@
-"""The `forge` tier: Design → Plan → Execute → Validate (DR-003).
+"""The `forge` tier: Design → Plan → Execute (DR-003, DR-083).
 
 For architecture-level work, changes spanning many files, or a task that
 requires the system to make significant design decisions of its own. It is
@@ -6,11 +6,9 @@ requires the system to make significant design decisions of its own. It is
 nothing: its note is handed to Plan and Execute as the approach already
 decided. (The Pro edition's Design stage also writes a decision record; DR-054.)
 
-Because a Design stage exists, validation may send work all the way back to it
-when the flaw is architectural rather than an implementation mistake. That is a
-more expensive loopback, and this tier is chosen for work where one more
-attempt is likelier to be worth its cost. It keeps a separate `tuning:` section
-from `craft`, so a repo that wants to bound one need not bound the other.
+There is no separate Validate stage (DR-083): Execute checks its own work
+before it finishes. It keeps a separate `tuning:` section from `craft`, so a
+repo that wants to bound one need not bound the other.
 """
 
 from __future__ import annotations
@@ -18,11 +16,11 @@ from __future__ import annotations
 from ..tiers import FORGE
 from .base import register_workflow
 from .staged import StagedWorkflow, WorkflowBounds
-from .stages import DESIGN, EXECUTE, PLAN, VALIDATE
+from .stages import DESIGN, EXECUTE, PLAN
 
 __all__ = ["ForgeWorkflow", "FORGE_STAGES"]
 
-FORGE_STAGES: tuple[str, ...] = (DESIGN, PLAN, EXECUTE, VALIDATE)
+FORGE_STAGES: tuple[str, ...] = (DESIGN, PLAN, EXECUTE)
 
 
 class ForgeWorkflow(StagedWorkflow):

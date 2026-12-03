@@ -81,11 +81,7 @@ def test_only_execute_is_given_the_files_and_reads_them_fresh(tmp_path):
         "## REQUIREMENTS STATUS\n- R1 [Not Started] — divide raises on zero"
     )
     execute = "Did it.\n\n## REQUIREMENTS STATUS\n- R1 [Implemented] — divide raises — Evidence: calc.py:2"
-    validate = (
-        "Checked.\n\n## REQUIREMENTS STATUS\n- R1 [Verified] — divide raises — "
-        "Evidence: ran it\n\nVERDICT: PASS"
-    )
-    model = ScriptedChatModel([_answer(plan), _answer(execute), _answer(validate)])
+    model = ScriptedChatModel([_answer(plan), _answer(execute)])
     original = model._next
 
     calls = []
@@ -109,10 +105,9 @@ def test_only_execute_is_given_the_files_and_reads_them_fresh(tmp_path):
     assert CraftWorkflow().run(request).succeeded
 
     first_user = [req["messages"][1]["content"] for req in model.requests]
-    plan_in, execute_in, validate_in = first_user
+    plan_in, execute_in = first_user
     heading = "# Current contents of the files the plan names"
     assert heading not in plan_in
-    assert heading not in validate_in
     assert heading in execute_in
     assert "return a / b" in execute_in
     assert "# changed" in execute_in

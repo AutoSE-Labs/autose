@@ -207,8 +207,6 @@ class StagedWorkflow:
         # an explicit value here — as tests pass — always wins over that.
         self._explicit_bounds = bounds
         self._clock_source = clock
-        if VALIDATE not in self._stages:
-            raise ValueError(f"'{tier}' has no validation stage to gate on")
 
     def _bounds_for(self, request: WorkflowRequest) -> WorkflowBounds:
         return self._explicit_bounds or _bounds_from_tuning(self._tier, request.tuning)

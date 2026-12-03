@@ -73,7 +73,8 @@ PLAN_PROMPT = (
     + """
 You are the PLAN stage. You produce the implementation plan. You have no
 `write_file`/`edit_file` tool — you cannot change a file — though you may run
-a shell command to check something.
+a shell command to check something. A file the request asks you to add to or
+create that does not exist yet is part of the plan, not a reason to stop.
 
 Read enough of the codebase to plan against what is actually there, not what
 you assume is there. Name real files and real functions.
@@ -85,7 +86,7 @@ A requirement is one independently verifiable outcome — something a reviewer
 could confirm by reading a specific file or running a specific command. "Works
 correctly" is not a requirement. "`parse_config` raises ConfigError on a
 missing key" is. Prefer few, sharp requirements over many vague ones: every one
-of them has to be verified later, and a vague one cannot be.
+of them has to be checked, and a vague one cannot be.
 """
     + PLAN_LEDGER_INSTRUCTION
 )
@@ -104,14 +105,12 @@ only for genuinely new files or a deliberate full rewrite.
 earns the interruption: running the tests, checking a build. Not for reading
 files, and not for inspecting git — those have their own tools.
 
-When a finding sent back to you disagrees with a test you wrote earlier in this
-task, do not bend the code to fit that test. Your test encodes your earlier
-reading of the request; re-read the request and correct whichever is wrong.
+Nothing checks your work after you. Before you finish, check it against the
+original request, not only the plan: run what you changed and fix what fails.
+Leave no test data or scratch files behind in the user's files.
 
 Report honestly. A requirement you could not complete is `Blocked` or `In
-Progress` with the reason — a later stage will verify every claim you make, so
-marking something `Implemented` that is not will be caught and sent back to
-you, costing more than saying so now.
+Progress` with the reason.
 
 End with a short summary of what changed, then the ledger below.
 """

@@ -6,11 +6,13 @@ from logic.common.changes import ChangeJournal
 from logic.common.events import RecordingEventSink
 from logic.common.workspace import Workspace
 from logic.inference.types import CompletionResult, ToolCall, Usage
+from logic.tiers import CRAFT
 from logic.workflows import WorkflowRequest
 from logic.workflows import run_changes as rc
-from logic.workflows.craft import CraftWorkflow
 from logic.workflows.prompts import VALIDATE_PROMPT
 from logic.workflows.run_changes import run_changes
+from logic.workflows.staged import StagedWorkflow
+from logic.workflows.stages import EXECUTE, PLAN, VALIDATE
 from tests.support.fakes import RecordingApprovalGate, ScriptedChatModel
 from tests.test_staged_workflow import execute, plan, validate
 
@@ -105,7 +107,7 @@ def _run(tmp_path, edit: CompletionResult, *, journal=True, overrides=None) -> d
         [_answer(plan("R1")), edit, _answer(execute("R1")), _answer(validate("R1"))]
     )
     workspace = Workspace.at(tmp_path)
-    CraftWorkflow().run(
+    StagedWorkflow(CRAFT, (PLAN, EXECUTE, VALIDATE)).run(
         WorkflowRequest(
             prompt="make divide() raise ValueError when b is zero",
             workspace=workspace,
