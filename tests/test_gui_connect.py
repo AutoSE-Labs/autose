@@ -34,7 +34,7 @@ class _Server:
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
-            def do_GET(self):  # noqa: N802 - the stdlib's name
+            def do_GET(self):
                 outer.seen.append(self.headers.get("Authorization", ""))
                 if outer.key and self.headers.get("Authorization") != f"Bearer {outer.key}":
                     self._send(401, {"error": "Unauthorized"})

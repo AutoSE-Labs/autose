@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from rich.console import Console
-from rich.text import Text
-
 from dataclasses import replace
 from pathlib import Path
+
+from rich.console import Console
+from rich.text import Text
 
 from logic.config import load_config
 from logic.diagnostics import diagnose

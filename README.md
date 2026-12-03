@@ -32,7 +32,7 @@ autose --doctor        # what can this machine run?
 
 ```text
 autose "why does divide() crash on zero?"          # classified spark — one pass
-autose "make divide() raise ValueError, add a test" # classified craft — plan/execute/validate
+autose "make divide() raise ValueError, add a test" # classified craft — plan, then execute
 autose --tier craft "restructure config loading"    # force a tier
 autose --yes "run the test suite and fix failures"  # unattended: approve tool calls
 autose --resume                                     # pick up where you left off
@@ -51,9 +51,9 @@ Inside a session, `/diff` shows what it wrote and `/undo` puts it back.
 - **Nothing side-effecting runs unreviewed.** Shell commands and network fetches are shown to you with their actual arguments and wait for a decision: run it once, skip it, or allow that tool for the session — or type a reason, which refuses the call *and* tells the model what to do instead. The gate lives in the shared layer every interface passes through, so it cannot be skipped by a new one, and with no approval interface attached the default is refusal (DR-012).
 - **Sessions are durable.** Every turn is written to `.autose/sessions/`, so `autose --resume` picks up an hour of `craft` work after a closed terminal — with its history, its ratcheted tier, its token tally, and the ability to still undo what it wrote (DR-026).
 - **git without the interruption.** `git_status`, `git_diff` and `git_log` are ordinary read-only tools, so the most common question an agent has about your repository no longer costs an approval prompt. Fixed argv, no shell, no revisions accepted, paths after a `--` separator (DR-025).
-- **Tiered complexity.** One cheap classification call routes each prompt to `spark` (a single direct pass), `craft` (Plan → Execute → Validate) or `forge` (a read-only Design stage in front of those, for architecture-level work) — so a one-line fix does not pay for machinery a real change needs. Within a session automatic classification only ratchets up, so a "yes, do that" inside a complex task does not silently drop the pipeline (DR-003); a tier you pick yourself is used as picked, up or down (DR-049).
-- **A completion signal you can actually check.** Multi-stage work runs through a deterministic, IDed requirements ledger. Every stage must echo back exactly the IDs it was given, and the runner re-parses the verifying stage's ledger itself — a claimed pass with anything unverified is overridden into a loopback naming the specific unmet requirements (DR-005). The interface shows you when that happens.
-- **Least-privilege stages.** The validation stage has no write or edit tool *in its schema at all*, so it reports gaps and routes them back rather than papering over its own findings. The planning stage has no `write_file`/`edit_file` in its schema either — it cannot edit files — though it can run an approved shell command, the same as validation. (DR-008).
+- **Tiered complexity.** One cheap classification call routes each prompt to `spark` (a single direct pass), `craft` (Plan → Execute) or `forge` (a read-only Design stage in front of those, for architecture-level work) — so a one-line fix does not pay for machinery a real change needs. Within a session automatic classification only ratchets up, so a "yes, do that" inside a complex task does not silently drop the pipeline (DR-003); a tier you pick yourself is used as picked, up or down (DR-049).
+- **A completion signal you can actually check.** Multi-stage work runs through a deterministic, IDed requirements ledger. Every stage must echo back exactly the IDs it was given, and Execute ends by reporting each requirement's status with its evidence, which the interface shows you (DR-005). There is no separate Validate stage: Execute runs the checks itself (DR-083).
+- **Least-privilege stages.** The planning and design stages have no `write_file`/`edit_file` *in their schema at all* — they cannot edit files — though planning can run an approved shell command. Only Execute writes (DR-008).
 - **Loops you end, not loops that time out.** Nothing caps a run by default: a small local model reads in many more, smaller steps than a hosted one, and a round or retry ceiling sized for a frontier model cuts off correct work two reads from finishing. What ends a long run is you — ctrl-c in the terminal, Stop in the dashboard, SIGINT for a piped run — and stopping keeps what the run produced: the draft, each finished stage's artifacts, the changed-file list, and the undo. Every cap is still there and still per tier, at `-1`: put a number back in one config line for an unattended run where nobody is watching (DR-030). Hitting a bound you *did* set is a distinct, typed outcome that is never rendered as a completed task, and neither is a run you stopped (DR-009).
 
 ## Interfaces
@@ -145,6 +145,8 @@ Every notable decision behind this project — architecture, product scope, non-
 | [DR-078](docs/DecisionRecords/DR-078-a-dropped-tls-connection-is-retried.md) | A dropped TLS connection is retried, and so is a lost name lookup once the host has answered |
 | [DR-079](docs/DecisionRecords/DR-079-a-rate-limit-is-never-read-as-a-context-overflow.md) | A rate limit is never read as a context overflow |
 | [DR-082](docs/DecisionRecords/DR-082-a-broken-pipe-and-a-changed-network-are-retried.md) | A broken pipe is retried, so is the machine's network changing once the host has answered, and no network error escapes as a crash |
+| [DR-083](docs/DecisionRecords/DR-083-craft-and-forge-have-no-validate-stage.md) | Craft and forge have no Validate stage; Execute checks its own work |
+| [DR-084](docs/DecisionRecords/DR-084-fixes-for-small-local-models-from-the-pro-edition.md) | Five fixes for small local models, carried over from the Pro edition |
 
 DR-018 and DR-028 describe Pro-only features and are kept in the Pro repository.
 

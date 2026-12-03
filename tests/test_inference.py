@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
-
 import errno
 import io
 import json
@@ -11,6 +9,7 @@ import re
 import socket
 import ssl
 import urllib.error
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
