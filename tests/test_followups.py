@@ -68,6 +68,29 @@ def test_a_finished_run_with_an_unchecked_requirement_suggests_finishing_it():
     assert _labels(turn)[0] == "Finish R2: division by zero raises"
 
 
+def test_a_run_without_a_check_treats_implemented_as_done():
+    """DR-083: craft ends at Execute, so nothing is ever "Verified"."""
+    turn = _turn(
+        requirements=(
+            _requirement("R1", "Implemented", "`mul` multiplies"),
+            _requirement("R2", "Implemented", "division by zero raises"),
+        )
+    )
+    assert not any(label.startswith("Finish") for label in _labels(turn))
+
+
+def test_a_run_without_a_check_still_names_a_requirement_left_undone():
+    turn = _turn(
+        requirements=(
+            _requirement("R1", "Implemented", "`mul` multiplies"),
+            _requirement("R2", "Blocked", "division by zero raises"),
+        )
+    )
+    finish = next(item for item in suggest_follow_ups(turn) if item.label.startswith("Finish"))
+    assert finish.label == "Finish R2: division by zero raises"
+    assert "left unfinished" in finish.prompt
+
+
 def test_a_stopped_run_leaves_unchecked_requirements_to_carrying_on():
     """Unverified only because it stopped: "carry on" already covers them."""
     turn = _turn(
@@ -220,7 +243,7 @@ def test_never_more_than_three_and_never_a_repeat():
 
 def test_a_long_requirement_is_shortened_on_the_chip_but_not_in_the_request():
     description = "the parser accepts every separator the ledger format allows and rejects the rest"
-    turn = _turn(requirements=(_requirement("R1", "Implemented", description),))
+    turn = _turn(requirements=(_requirement("R1", "Blocked", description),))
     item = suggest_follow_ups(turn)[0]
 
     assert len(item.label) <= 56 and item.label.endswith("…")

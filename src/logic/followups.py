@@ -22,6 +22,8 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
+from .requirements import VALIDATE_STATUSES
+
 if TYPE_CHECKING:  # the session imports half of logic; this needs only its shape
     from .session import Turn
 
@@ -172,10 +174,15 @@ def _unmet_requirements(turn: Turn) -> Iterator[FollowUp]:
     what was wrong, which is what the next run most needs to know.
     """
     failed = [item for item in turn.requirements if item.get("status") == "Failed"]
+    # DR-083: craft and forge end at Execute, so a run with no requirement
+    # bearing a check's verdict was never checked at all, and "Implemented"
+    # is as finished as it gets. Only one Execute left undone is unfinished.
+    checked = any(item.get("status") in VALIDATE_STATUSES for item in turn.requirements)
+    finished = ("Verified", "Failed") if checked else ("Verified", "Failed", "Implemented")
     unverified = [
         item
         for item in turn.requirements
-        if item.get("status") not in ("Verified", "Failed")
+        if item.get("status") not in finished
     ]
     chosen = failed + (unverified if turn.succeeded else [])
     for item in chosen[:_MAX_REQUIREMENTS]:
@@ -187,8 +194,10 @@ def _unmet_requirements(turn: Turn) -> Iterator[FollowUp]:
             prompt = f"Finish this requirement, which did not pass its check last time: {description}"
             if evidence:
                 prompt += f"\n\nWhat was wrong: {evidence}"
-        else:
+        elif checked:
             prompt = f"Finish this requirement, which was never checked last time: {description}"
+        else:
+            prompt = f"Finish this requirement, which was left unfinished last time: {description}"
         ident = str(item.get("id", "")).strip() or "this"
         yield FollowUp(f"Finish {ident}: {description.replace('`', '')}", prompt)
 
