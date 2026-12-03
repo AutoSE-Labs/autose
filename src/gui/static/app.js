@@ -2814,6 +2814,10 @@ async function providerAction(button) {
     const result = await post("/api/providers", { action, provider, api_key: key }, `Key saved for ${providerTitle(provider)}.`);
     input.value = "";
     if (result) providers = result;
+  } else if (action === "connect") {
+    const result = await connectServer(card.querySelector("[data-url-input]"), card.querySelector("[data-key-input]"), button);
+    if (result) await loadProviders();
+    return;
   } else if (action === "delete_key") {
     const result = await post("/api/providers", { action, provider }, `Key removed for ${providerTitle(provider)}.`);
     if (result) providers = result;
@@ -3183,39 +3187,28 @@ el("setup-offer-use").addEventListener("click", () => {
     "Using " + setupOffer.model,
   );
 });
-/* A model server on another machine, from the setup screen or settings.
-   The key goes out in this one POST and is cleared from the page either way. */
-async function connectServer(prefix) {
-  const url = el(`${prefix}-url`).value.trim();
+/* A model server on another machine. The key is optional (a server started
+   without --api-key needs none), goes out in this one POST, and is cleared
+   from the page either way. */
+async function connectServer(urlInput, keyInput, button) {
+  const url = urlInput.value.trim();
   if (!url) {
     toast("Enter the server's address first.", "bad");
-    el(`${prefix}-url`).focus();
-    return;
+    urlInput.focus();
+    return null;
   }
-  const form = el(`${prefix}-connect`);
-  const button = form.querySelector("button[type=submit]");
   button.disabled = true;
-  const result = await post("/api/connect", {
-    base_url: url,
-    model: el(`${prefix}-model`).value,
-    api_key: el(`${prefix}-key`).value,
-  });
+  const result = await post("/api/connect", { base_url: url, api_key: keyInput.value });
   button.disabled = false;
-  el(`${prefix}-key`).value = "";
-  if (!result) return;
-  toast(`Connected: ${result.model || "model"} at ${result.base_url || url}.`, "good");
-  el(`${prefix}-url`).value = "";
-  el(`${prefix}-model`).value = "";
-  if (prefix === "server") loadProviders();
+  keyInput.value = "";
+  if (result) toast(`Connected: ${result.model || "model"} at ${result.base_url || url}.`, "good");
+  return result;
 }
 
 el("setup-connect").addEventListener("submit", (event) => {
   event.preventDefault();
-  connectServer("setup");
-});
-el("server-connect").addEventListener("submit", (event) => {
-  event.preventDefault();
-  connectServer("server");
+  const form = el("setup-connect");
+  connectServer(el("setup-url"), el("setup-key"), form.querySelector("button[type=submit]"));
 });
 el("doctor-refresh").addEventListener("click", openDoctor);
 el("diff-close").addEventListener("click", closeOverlays);

@@ -2624,6 +2624,7 @@ select {
 }
 
 .provider-key input,
+.server-row input,
 .provider-models select {
   flex: 1 1 220px;
   min-width: 0;
@@ -7303,39 +7304,23 @@ body.night::after {
 .setup-connect p { margin: 0; }
 .setup-connect input { padding: 8px 10px; font: inherit; }
 
-/* Connect to a model server on another machine, from settings. */
-/* Looks like a provider card (it is one, in class): only the spacing is its own. */
-.server-connect {
-  margin: 4px 0 14px;
-}
-
-.server-connect-head {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.server-connect-head .provider-name {
-  font-weight: 700;
-}
-
-.server-connect-head .panel-note {
-  margin: 0;
-}
-
-.server-connect-fields {
+/* The OpenAI-compatible card's address row: address, optional key, Connect. */
+.server-row {
   display: grid;
-  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto;
   gap: 8px;
   margin-top: 10px;
 }
 
-.server-connect-fields input {
+.server-row input {
   min-width: 0;
+  padding: 6px 9px;
+  font: inherit;
+  font-size: 13px;
 }
 
 @media (max-width: 720px) {
-  .server-connect-fields {
+  .server-row {
     grid-template-columns: minmax(0, 1fr);
   }
 }

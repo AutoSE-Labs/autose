@@ -83,7 +83,7 @@
       <button class="section-button" id="open-terminals" type="button" title="Terminals: commands running in the background, from every session"><svg viewBox="0 0 20 20" width="19" height="19" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.5" width="15" height="13" rx="2"/><path d="M6 8l2.5 2L6 12M10.5 12.5H14"/></svg><span class="section-label">Terminals</span><span class="section-badge" id="terminals-badge" hidden></span></button>
       <span class="section-sep" aria-hidden="true"></span>
       <button class="section-button" id="open-doctor" type="button" title="Machine check: model server, GPU, context window and config"><svg viewBox="0 0 20 20" width="19" height="19" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="10" height="10" rx="1.5"/><rect x="8" y="8" width="4" height="4" rx="0.5"/><path d="M8 2.5V5M12 2.5V5M8 15v2.5M12 15v2.5M2.5 8H5M2.5 12H5M15 8h2.5M15 12h2.5"/></svg><span class="section-label">Machine</span></button>
-      <button class="section-button" id="open-settings" type="button" title="Settings: providers, models and API keys"><svg viewBox="0 0 20 20" width="19" height="19" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="2.6"/><path d="M10 1.8l1.6 2.1 2.6-.6.6 2.6 2.1 1.6-1.2 2.4 1.2 2.4-2.1 1.6-.6 2.6-2.6-.6L10 18.2l-1.6-2.1-2.6.6-.6-2.6-2.1-1.6 1.2-2.4-1.2-2.4 2.1-1.6.6-2.6 2.6.6z"/></svg><span class="section-label">Settings</span></button>
+      <button class="section-button" id="open-settings" type="button" title="Settings: models and servers"><svg viewBox="0 0 20 20" width="19" height="19" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="2.6"/><path d="M10 1.8l1.6 2.1 2.6-.6.6 2.6 2.1 1.6-1.2 2.4 1.2 2.4-2.1 1.6-.6 2.6-2.6-.6L10 18.2l-1.6-2.1-2.6.6-.6-2.6-2.1-1.6 1.2-2.4-1.2-2.4 2.1-1.6.6-2.6 2.6.6z"/></svg><span class="section-label">Settings</span></button>
       <button class="section-button" id="open-settings-header" type="button" aria-label="Settings" title="Settings" hidden></button>
       <button class="section-button push-down" id="open-tips" aria-describedby="tip-popup" type="button" title="Tips"><svg viewBox="0 0 20 20" width="19" height="19" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2.5a5 5 0 0 0-2.9 9.1c.6.4.7.9.7 1.3v.9h4.4v-.9c0-.4.1-.9.7-1.3A5 5 0 0 0 10 2.5z"/><path d="M8 16.5h4"/></svg><span class="section-label">Tips</span></button>
     </nav>
@@ -174,14 +174,11 @@
         <p>I looked for Ollama, LM Studio, vLLM and llama.cpp on this machine, and none was serving.</p>
         <pre><code>ollama serve
 ollama pull qwen3:8b</code></pre>
-        <p>Any other OpenAI-compatible endpoint works too: set <code>AUTOSE_BASE_URL</code> and
-          <code>AUTOSE_MODEL</code>, then look again.</p>
       </div>
       <form class="setup-connect" id="setup-connect" autocomplete="off">
-        <p>Model on another machine (a lab GPU server), or Jan? Enter its address:</p>
-        <input id="setup-url" type="text" placeholder="10.0.0.5:8000/v1" aria-label="Server address" />
-        <input id="setup-model" type="text" placeholder="Model name (optional, defaults to the first one served)" aria-label="Model name" />
-        <input id="setup-key" type="password" autocomplete="off" spellcheck="false" placeholder="API key (only if the server was started with one)" aria-label="API key" />
+        <p>Model running on another machine? Enter its address:</p>
+        <input id="setup-url" type="text" spellcheck="false" placeholder="10.0.0.5:8000/v1" aria-label="Server address" />
+        <input id="setup-key" type="password" autocomplete="off" spellcheck="false" placeholder="Key (optional)" aria-label="API key, optional" />
         <button class="primary-button" type="submit">Connect</button>
       </form>
       <div class="overlay-actions">
@@ -232,19 +229,7 @@ ollama pull qwen3:8b</code></pre>
   <div class="overlay" id="settings-overlay" hidden>
     <div class="overlay-panel cropped wide-panel context-panel">
       <span class="eyebrow"><span class="tick"></span>Settings</span>
-      <h2>Providers, keys and models</h2>
-      <form class="provider-card server-connect" id="server-connect" autocomplete="off">
-        <div class="server-connect-head">
-          <span class="provider-name">Connect to a server</span>
-          <span class="panel-note">A model served on another machine: vLLM, LM Studio or any OpenAI-compatible server. New sessions use it; your requests and the files AutoSE reads go to that server.</span>
-        </div>
-        <div class="server-connect-fields">
-          <input id="server-url" type="text" placeholder="Address, e.g. 10.0.0.5:8000/v1" aria-label="Server address" />
-          <input id="server-model" type="text" placeholder="Model (optional)" aria-label="Model name" />
-          <input id="server-key" type="password" autocomplete="off" spellcheck="false" placeholder="API key (if it has one)" aria-label="API key" />
-          <button class="primary-button small" type="submit">Connect</button>
-        </div>
-      </form>
+      <h2>Models and servers</h2>
       <div id="settings-body"></div>
       <div class="overlay-actions">
         <button class="ghost-button" id="settings-refresh" type="button">Check again</button>

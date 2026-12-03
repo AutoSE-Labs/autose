@@ -8,9 +8,21 @@
 
 /* Where to get a key, per hosted provider. Plain text, not a link: the page
  * itself reaches nothing on the network (DR-029). */
-const KEY_SOURCES = {
-  "ollama-cloud": "ollama.com/settings/keys",
-};
+const KEY_SOURCES = {};
+
+/* Providers the dashboard does not offer. The free edition runs on a model
+ * on this machine or on a server you point it at; a paid cloud is not one. */
+const HIDDEN_PROVIDERS = new Set(["ollama-cloud"]);
+
+function shownProviders(payload) {
+  return ((payload && payload.providers) || []).filter(
+    (connection) =>
+      !HIDDEN_PROVIDERS.has(connection.provider) &&
+      // A shared server with no address yet (the campus one, until the
+      // university gives it one) has nothing to show.
+      (connection.base_url || connection.provider === "openai-compatible")
+  );
+}
 
 function providerTitle(name) {
   const titles = {
@@ -53,7 +65,7 @@ function settingsMarkup(payload, current) {
         : connection.requires_api_key && !connection.has_key
           ? 2
           : 3;
-  const ordered = [...(payload.providers || [])].sort((a, b) => rank(a) - rank(b));
+  const ordered = [...shownProviders(payload)].sort((a, b) => rank(a) - rank(b));
   // Usable and key-waiting providers get a card; local runtimes that are not
   // running here are one line each, since there is nothing to do with them.
   const off = ordered.filter((connection) => rank(connection) === 3 && connection.is_local);
@@ -70,7 +82,7 @@ function settingsMarkup(payload, current) {
     )
     .join("");
   return (
-    `<p class="panel-note">${defaultLine} Keys are stored only in <span class="mono">${escapeHtml(payload.credentials_file || "")}</span>, readable by you alone, and never sent back to this page.</p>` +
+    `<p class="panel-note">${defaultLine}</p>` +
     `<div class="provider-list">${cards}</div>` +
     (offRows ? `<div class="provider-off-list"><span class="lbl">Not running on this machine</span>${offRows}</div>` : "")
   );
@@ -80,8 +92,16 @@ function providerCardMarkup(connection, current) {
   const name = connection.provider;
   const state = connectionState(connection);
   const inUse = current && current.provider === name;
+  const serverRow =
+    name === "openai-compatible"
+      ? `<div class="server-row">` +
+        `<input type="text" spellcheck="false" placeholder="Server address, e.g. 10.0.0.5:8000/v1" aria-label="Server address" value="${escapeHtml(connection.base_url || "")}" data-url-input />` +
+        `<input type="password" autocomplete="off" spellcheck="false" placeholder="${connection.has_key ? `Key ${escapeHtml(connection.masked_key)} saved` : "Key (optional)"}" aria-label="API key, optional" data-key-input />` +
+        `<button type="button" class="primary-button small" data-provider-action="connect" data-provider="${escapeHtml(name)}">Connect</button>` +
+        `</div>`
+      : "";
   const keyRow =
-    connection.requires_api_key || connection.has_key || name === "openai-compatible"
+    name !== "openai-compatible" && (connection.requires_api_key || connection.has_key)
       ? `<div class="provider-key">` +
         (connection.has_key
           ? `<span class="key-chip">key ${escapeHtml(connection.masked_key)}${connection.key_source && connection.key_source !== "stored" ? ` · from ${escapeHtml(connection.key_source)}` : ""}</span>`
@@ -115,8 +135,8 @@ function providerCardMarkup(connection, current) {
     `<span class="provider-kind">${connection.is_local ? "on this machine" : "hosted"}</span>` +
     (inUse ? `<span class="choice-tag now">in use</span>` : "") +
     `<span class="provider-state tone-${state.tone}">${escapeHtml(state.text)}</span></div>` +
-    `<div class="provider-desc">${escapeHtml(connection.description || "")}</div>` +
-    `<div class="provider-url mono">${escapeHtml(connection.base_url || "")}</div>` +
+    `<div class="provider-desc">${escapeHtml(name === "openai-compatible" ? "A model served on another machine (vLLM, LM Studio, Jan …). Your requests and the files AutoSE reads go to that server." : connection.description || "")}</div>` +
+    (serverRow || `<div class="provider-url mono">${escapeHtml(connection.base_url || "")}</div>`) +
     // A local runtime's connection-refused error says nothing the state does not.
     (connection.error &&
     !(connection.is_local && !connection.reachable) &&
@@ -133,7 +153,7 @@ function providerCardMarkup(connection, current) {
  * value carries both halves, because a model name alone is ambiguous across
  * providers. */
 function modelPickerMarkup(payload, current) {
-  const groups = ((payload && payload.providers) || []).filter((connection) => connection.models.length);
+  const groups = shownProviders(payload).filter((connection) => connection.models.length);
   if (!groups.length) {
     return current && current.model
       ? `<option value="${escapeHtml(`${current.provider}|${current.model}`)}" selected>${escapeHtml(current.model)}</option>`
