@@ -7302,3 +7302,69 @@ body.night::after {
 .setup-connect { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; }
 .setup-connect p { margin: 0; }
 .setup-connect input { padding: 8px 10px; font: inherit; }
+
+/* Connect to a model server on another machine, from settings. */
+/* Looks like a provider card (it is one, in class): only the spacing is its own. */
+.server-connect {
+  margin: 4px 0 14px;
+}
+
+.server-connect-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.server-connect-head .provider-name {
+  font-weight: 700;
+}
+
+.server-connect-head .panel-note {
+  margin: 0;
+}
+
+.server-connect-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.server-connect-fields input {
+  min-width: 0;
+}
+
+@media (max-width: 720px) {
+  .server-connect-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Between the phone layout and a wide screen the header's fixed-width items
+   ran past the right edge and the whole page scrolled sideways. Drop the
+   labels that repeat what the icon says, and let the "Sends to <host>"
+   badge (a remote server's address can be long) shorten instead. */
+@media (max-width: 1240px) {
+  #status-ctx > .lbl,
+  #palette-keycap {
+    display: none;
+  }
+
+  .presence {
+    flex: none;
+  }
+
+  .local-pill {
+    flex: none;
+    max-width: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+/* Narrower still, the context gauge keeps its words ("3% of 64k") only. */
+@media (max-width: 1120px) {
+  #status-ctx .ctx-ruler {
+    display: none;
+  }
+}

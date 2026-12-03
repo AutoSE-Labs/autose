@@ -178,9 +178,10 @@ ollama pull qwen3:8b</code></pre>
           <code>AUTOSE_MODEL</code>, then look again.</p>
       </div>
       <form class="setup-connect" id="setup-connect" autocomplete="off">
-        <p>Running something else (Jan, a remote server)? Enter its endpoint:</p>
-        <input id="setup-url" type="text" placeholder="localhost:1337/v1" aria-label="Model endpoint" />
+        <p>Model on another machine (a lab GPU server), or Jan? Enter its address:</p>
+        <input id="setup-url" type="text" placeholder="10.0.0.5:8000/v1" aria-label="Server address" />
         <input id="setup-model" type="text" placeholder="Model name (optional, defaults to the first one served)" aria-label="Model name" />
+        <input id="setup-key" type="password" autocomplete="off" spellcheck="false" placeholder="API key (only if the server was started with one)" aria-label="API key" />
         <button class="primary-button" type="submit">Connect</button>
       </form>
       <div class="overlay-actions">
@@ -232,6 +233,18 @@ ollama pull qwen3:8b</code></pre>
     <div class="overlay-panel cropped wide-panel context-panel">
       <span class="eyebrow"><span class="tick"></span>Settings</span>
       <h2>Providers, keys and models</h2>
+      <form class="provider-card server-connect" id="server-connect" autocomplete="off">
+        <div class="server-connect-head">
+          <span class="provider-name">Connect to a server</span>
+          <span class="panel-note">A model served on another machine: vLLM, LM Studio or any OpenAI-compatible server. New sessions use it; your requests and the files AutoSE reads go to that server.</span>
+        </div>
+        <div class="server-connect-fields">
+          <input id="server-url" type="text" placeholder="Address, e.g. 10.0.0.5:8000/v1" aria-label="Server address" />
+          <input id="server-model" type="text" placeholder="Model (optional)" aria-label="Model name" />
+          <input id="server-key" type="password" autocomplete="off" spellcheck="false" placeholder="API key (if it has one)" aria-label="API key" />
+          <button class="primary-button small" type="submit">Connect</button>
+        </div>
+      </form>
       <div id="settings-body"></div>
       <div class="overlay-actions">
         <button class="ghost-button" id="settings-refresh" type="button">Check again</button>

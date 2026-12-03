@@ -675,13 +675,20 @@ class SessionBridge:
             self._resolve()
         return self._broadcast_state()
 
-    def connect(self, base_url: str, model: str = "") -> dict[str, Any]:
+    def connect(self, base_url: str, model: str = "", api_key: str = "") -> dict[str, Any]:
         """Point AutoSE at an endpoint the user named, and remember it.
 
-        First-run escape hatch for a runtime discovery cannot find (Jan, a
-        remote server, any OpenAI-compatible URL). The endpoint is probed
-        before anything is written, so a typo is reported rather than saved.
-        With no model given, the endpoint's first model is used.
+        The way to a runtime discovery cannot find: Jan, or a model server on
+        another machine (a lab GPU box running vLLM, say). The endpoint is
+        probed before anything is written, so a typo or a wrong key is
+        reported rather than saved. With no model given, the endpoint's first
+        model is used.
+
+        *api_key* is for a server started with one (``vllm serve --api-key``).
+        It is stored like any provider's key: in the owner-only credentials
+        file, never in ``config.yaml``. With none typed, a stored key is
+        reused only to reach the address it was saved with, so one server's
+        key is never sent to another.
         """
         from logic.config import config_search_paths, find_config_file
         from logic.inference.discovery import probe_runtime
@@ -692,9 +699,25 @@ class SessionBridge:
             raise BridgeError("an endpoint address is required, e.g. http://localhost:1337/v1")
         if "://" not in url:
             url = "http://" + url
-        runtime = probe_runtime(get_provider("openai-compatible"), base_url=url)
+        with self._lock:
+            self._require_nothing_running("connect to another server")
+            current = self._config.inference
+        typed = (api_key or "").strip()
+        key = typed
+        if not key and current.provider == "openai-compatible" and _same_address(
+            current.base_url, url
+        ):
+            key = self._credentials.resolve("openai-compatible") or current.api_key
+        runtime = probe_runtime(get_provider("openai-compatible"), base_url=url, api_key=key)
         if not runtime.reachable:
-            raise BridgeError(f"could not reach {url}: {runtime.error}")
+            error = runtime.error or ""
+            if "401" in error or "403" in error:
+                raise BridgeError(
+                    f"{url} needs an API key"
+                    + (" and refused this one" if key else "")
+                    + ". Paste the key the server was started with (vllm serve --api-key)."
+                )
+            raise BridgeError(f"could not reach {url}: {error}")
         chosen = (model or "").strip()
         names = [m.name for m in runtime.models]
         if chosen and names and chosen not in names:
@@ -720,7 +743,16 @@ class SessionBridge:
             document = yaml.safe_load(target.read_text(encoding="utf-8")) or {}
         inference = dict(document.get("inference") or {})
         inference.update(provider="openai-compatible", base_url=runtime.base_url, model=chosen)
+        # A key written into the file by hand was for the old server.
+        inference.pop("api_key", None)
         document["inference"] = inference
+        try:
+            if key:
+                self._credentials.save("openai-compatible", key)
+            else:
+                self._credentials.delete("openai-compatible")
+        except ConfigurationError as exc:
+            raise BridgeError(str(exc)) from exc
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(yaml.safe_dump(document, sort_keys=False), encoding="utf-8")
         self._config_path = target
@@ -2572,13 +2604,24 @@ def _remote_host(base_url: str) -> str:
     return host
 
 
+def _same_address(left: str, right: str) -> bool:
+    """Whether two endpoint addresses name the same server."""
+    return bool(left) and left.rstrip("/").lower() == right.rstrip("/").lower()
+
+
 def _apply_overrides(fresh: AutoSEConfig, previous: AutoSEConfig) -> AutoSEConfig:
     """Carry command-line choices across a config reload.
 
     ``--yes`` was a decision about *this run*, made by a person who is still
     running it; re-reading the config file must not quietly turn it off (nor,
     since it is attributed, turn it on).
+
+    So was ``--workspace``: a config file that names no workspace must not
+    move a dashboard started on one folder to whatever folder it was started
+    from (connecting to a server reloads the config).
     """
+    if fresh.workspace_root is None and previous.workspace_root is not None:
+        fresh = replace(fresh, workspace_root=previous.workspace_root)
     if not previous.auto_approve:
         return fresh
     return replace(

@@ -240,7 +240,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
             "/api/session": self._session,
             "/api/reload": self._reload,
             "/api/connect": lambda body: self._bridge.connect(
-                str(body.get("base_url") or ""), str(body.get("model") or "")
+                str(body.get("base_url") or ""),
+                str(body.get("model") or ""),
+                # Like a provider key: in this POST body only, never echoed.
+                str(body.get("api_key") or ""),
             ),
             "/api/providers": self._providers,
             "/api/automation": self._automation,

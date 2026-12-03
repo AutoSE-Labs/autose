@@ -3183,9 +3183,39 @@ el("setup-offer-use").addEventListener("click", () => {
     "Using " + setupOffer.model,
   );
 });
+/* A model server on another machine, from the setup screen or settings.
+   The key goes out in this one POST and is cleared from the page either way. */
+async function connectServer(prefix) {
+  const url = el(`${prefix}-url`).value.trim();
+  if (!url) {
+    toast("Enter the server's address first.", "bad");
+    el(`${prefix}-url`).focus();
+    return;
+  }
+  const form = el(`${prefix}-connect`);
+  const button = form.querySelector("button[type=submit]");
+  button.disabled = true;
+  const result = await post("/api/connect", {
+    base_url: url,
+    model: el(`${prefix}-model`).value,
+    api_key: el(`${prefix}-key`).value,
+  });
+  button.disabled = false;
+  el(`${prefix}-key`).value = "";
+  if (!result) return;
+  toast(`Connected: ${result.model || "model"} at ${result.base_url || url}.`, "good");
+  el(`${prefix}-url`).value = "";
+  el(`${prefix}-model`).value = "";
+  if (prefix === "server") loadProviders();
+}
+
 el("setup-connect").addEventListener("submit", (event) => {
   event.preventDefault();
-  post("/api/connect", { base_url: el("setup-url").value, model: el("setup-model").value }, "Connected");
+  connectServer("setup");
+});
+el("server-connect").addEventListener("submit", (event) => {
+  event.preventDefault();
+  connectServer("server");
 });
 el("doctor-refresh").addEventListener("click", openDoctor);
 el("diff-close").addEventListener("click", closeOverlays);
