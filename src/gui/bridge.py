@@ -416,6 +416,9 @@ class _Live:
                 "total": len(statuses),
                 "verified": statuses.count("Verified"),
                 "failed": statuses.count("Failed"),
+                # What a run that ends at Execute reports (DR-083).
+                "implemented": statuses.count("Implemented"),
+                "blocked": statuses.count("Blocked"),
             }
         elif kind == "round_usage":
             limit = data.get("context_limit")

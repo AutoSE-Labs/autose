@@ -110,7 +110,7 @@ function animateLiveSheet(run) {
     const changed = run.reqChangedAt && run.reqChangedAt[item.id];
     if (!changed || !balloons[index]) return;
     const pop =
-      item.status === "Verified"
+      item.status === "Verified" || item.status === "Implemented"
         ? [{ transform: "scale(1)" }, { transform: "scale(1.35)" }, { transform: "scale(1)" }]
         : [
             { transform: "translateX(0)" },

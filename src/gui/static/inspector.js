@@ -164,6 +164,15 @@ const REQUIREMENT_TONES = {
   failed: "bad",
 };
 
+/* Statuses only the Validate stage writes. No tier runs Validate since DR-083,
+ * so a run whose ledger has none of them ended at Execute, and Implemented is
+ * its done; older runs that went through Validate keep their verdicts. */
+const VALIDATE_STATUSES = new Set(["Verified", "Failed", "Unverified"]);
+
+function wasValidated(requirements) {
+  return (requirements || []).some((item) => VALIDATE_STATUSES.has(item.status));
+}
+
 function requirementTone(status) {
   return REQUIREMENT_TONES[String(status || "").toLowerCase()] || "idle";
 }
@@ -174,7 +183,7 @@ function requirementTone(status) {
 function requirementsPanelMarkup(view) {
   if (!view || !view.requirements.length) {
     return `<div class="inspector-empty">Craft and forge list what "done" means before changing a file, as
-      numbered requirements, and Validate checks each one. The list appears here once the plan exists.
+      numbered requirements; Execute works through them, runs what it changed, and reports each one. The list appears here once the plan exists.
       Spark has none.</div>`;
   }
   const counts = {};

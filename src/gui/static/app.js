@@ -32,11 +32,11 @@ const STARTERS = [
 const TIPS = [
   {
     title: "Pick the tier the request actually needs",
-    text: "Spark answers or makes one small edit. Craft plans, makes the change and checks it against numbered requirements, for anything that needs a plan. A small question in Craft takes longer for nothing.",
+    text: "Spark answers or makes one small edit. Craft plans with numbered requirements, then makes the change and runs it, for anything that needs a plan. A small question in Craft takes longer for nothing.",
   },
   {
     title: "Let it plan before it writes",
-    text: "Craft writes a plan with numbered requirements before changing a file, and Validate checks the result against them. Tick Review plan first to correct it while it is still text.",
+    text: "Craft writes a plan with numbered requirements before changing a file, and Execute works to them. Tick Review plan first to correct it while it is still text.",
   },
   {
     title: "A refusal with a reason changes what it tries next",
@@ -99,8 +99,8 @@ const TIPS = [
     text: "DIR names the one folder AutoSE reads and writes. Commands that reach outside it are refused.",
   },
   {
-    title: "Trust the pass or fail over the write-up",
-    text: "Validate fails a requirement it cannot confirm. A square stamp means it was checked with evidence; a circle means it was only implemented.",
+    title: "Read what it ran, not only the write-up",
+    text: "Execute marks each requirement Implemented, In Progress or Blocked, and its steps show the commands it ran to check the work. A blocked requirement says why.",
   },
   {
     title: "Closing a session isn't deleting it",
@@ -884,7 +884,7 @@ function mergeApprovals(snapshot) {
  * tooltip. */
 const TIER_SHORT = {
   spark: "answer, or one small edit",
-  craft: "Plan → Execute → Validate",
+  craft: "Plan → Execute",
   forge: "Design, then as craft",
 };
 
@@ -1359,10 +1359,16 @@ function openRowMarkup(entry) {
     line = `${stage}${since ? ` · ${since}` : ""}${strip.context_pct ? ` · ctx ${strip.context_pct}%` : ""}`;
     tone = "working";
   } else {
-    line = strip.requirements
-      ? `${strip.requirements.verified} of ${strip.requirements.total} checks hold`
+    const counts = strip.requirements;
+    // A run that went through Validate (before DR-083) counts what it held;
+    // one that ended at Execute counts what Execute finished.
+    const validated = counts && (counts.verified || counts.failed);
+    line = counts
+      ? validated
+        ? `${counts.verified} of ${counts.total} checks hold`
+        : `${counts.implemented || 0} of ${counts.total} done`
       : `${plural(entry.turns, "run")} · ${formatCount(entry.total_tokens)} tok`;
-    if (strip.requirements && strip.requirements.failed) tone = "failed";
+    if (counts && (counts.failed || counts.blocked)) tone = "failed";
   }
   const auto = entry.automation ? (entry.automation.type === "watcher" ? " · watcher" : " · scheduled") : "";
   if (renamingId === entry.session_id) return renameRowMarkup(entry.session_id, entry.title);
@@ -1564,6 +1570,10 @@ function verdictWord(turn) {
   if (!turn.succeeded) return ["fail", "Not done"];
   const requirements = turn.requirements || [];
   if (!requirements.length) return ["pass", "Done"];
+  if (!wasValidated(requirements)) {
+    // Ended at Execute (DR-083): done when it finished every requirement.
+    return requirements.every((item) => item.status === "Implemented") ? ["pass", "Done"] : ["fail", "Not done"];
+  }
   return requirements.every((item) => item.status === "Verified") ? ["pass", "Passed"] : ["fail", "Failed"];
 }
 

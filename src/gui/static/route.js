@@ -190,7 +190,7 @@ const STAMP_SHAPES = {
   "Not Started": { shape: "open", word: "not started" },
   "In Progress": { shape: "open", word: "in progress" },
   Blocked: { shape: "failed", word: "blocked" },
-  Implemented: { shape: "implemented", word: "implemented, not yet checked" },
+  Implemented: { shape: "implemented", word: "implemented" },
   Verified: { shape: "verified", word: "holds" },
   Failed: { shape: "failed", word: "does not hold" },
 };
@@ -199,15 +199,21 @@ function stampsMarkup(requirements) {
   if (!requirements || !requirements.length) return "";
   let held = 0;
   let failed = 0;
+  let done = 0;
+  let blocked = 0;
   const balloons = requirements
     .map((item, index) => {
       const known = STAMP_SHAPES[item.status] || { shape: "open", word: String(item.status || "").toLowerCase() };
       if (known.shape === "verified") held += 1;
       if (known.shape === "failed") failed += 1;
+      if (item.status === "Implemented") done += 1;
+      if (item.status === "Blocked") blocked += 1;
       return `<span class="balloon ${known.shape}" title="${escapeHtml(`${item.id}: ${item.description || ""} (${known.word})`)}">${index + 1}<span class="visually-hidden"> ${escapeHtml(known.word)}</span></span>`;
     })
     .join("");
-  const tally = `${held} of ${requirements.length} checks hold${failed ? ` · ${failed} ${failed === 1 ? "does" : "do"} not` : ""}`;
+  const tally = wasValidated(requirements)
+    ? `${held} of ${requirements.length} checks hold${failed ? ` · ${failed} ${failed === 1 ? "does" : "do"} not` : ""}`
+    : `${done} of ${requirements.length} done${blocked ? ` · ${blocked} blocked` : ""}`;
   return `<div class="check-row">${balloons}<span class="check-tally">${tally}</span></div>`;
 }
 
