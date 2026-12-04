@@ -6,6 +6,7 @@ started it, so the file stays fast and leaves nothing behind.
 
 from __future__ import annotations
 
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -49,6 +50,9 @@ PY = f'"{sys.executable}" -u -c'
 
 #: For what has no Windows counterpart; the reason says which.
 posix_only = pytest.mark.skipif(WINDOWS, reason="needs POSIX sessions or signals")
+needs_timeout = pytest.mark.skipif(
+    WINDOWS or shutil.which("timeout") is None, reason="needs the coreutils timeout program"
+)
 
 
 @pytest.fixture
@@ -688,6 +692,7 @@ def test_a_timed_out_command_says_to_run_it_in_the_background(workspace):
     assert "background=true" in result and "process_output" in result
 
 
+@needs_timeout
 def test_a_command_that_sets_its_own_longer_timeout_gets_it(workspace):
     from logic.common.tools.shell import own_timeout
 
@@ -702,6 +707,7 @@ def test_a_command_that_sets_its_own_longer_timeout_gets_it(workspace):
     assert "42" in result and "timed out" not in result
 
 
+@needs_timeout
 def test_a_command_s_own_timeout_never_lengthens_past_the_cap(workspace, monkeypatch):
     from logic.common.tools import shell
 
@@ -712,6 +718,7 @@ def test_a_command_s_own_timeout_never_lengthens_past_the_cap(workspace, monkeyp
     assert result.startswith("Error: command timed out after 1")
 
 
+@posix_only
 def test_a_tool_typed_as_a_shell_command_is_named(workspace):
     from logic.common.tools.shell import run_command
 
@@ -726,6 +733,7 @@ def test_the_tool_name_list_matches_the_catalogue():
     assert {name for name in BUILTIN_TOOLS if name != "run_command"} == TOOL_NAMES_NOT_COMMANDS
 
 
+@posix_only
 def test_a_misremembered_workspace_path_runs_in_the_workspace(workspace):
     from logic.common.tools.shell import run_command
 
@@ -777,6 +785,7 @@ def test_device_files_like_dev_null_are_not_outside_the_workspace(tmp_path, comm
     assert refuse_escaping_command(command, root=tmp_path) is None
 
 
+@posix_only
 def test_other_device_paths_are_still_refused(tmp_path):
     from logic.common.tools.shell import refuse_escaping_command
 
