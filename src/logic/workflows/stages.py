@@ -26,7 +26,7 @@ from ..common.tools.background import stop_process as _stop_process
 from ..common.tools.editing import MAX_EDITS_PER_CALL
 from ..common.tools.editing import edit_file as _edit
 from ..common.tools.filesystem import write_file as _write
-from ..common.tools.shell import COMMAND_TIMEOUT_SECONDS
+from ..common.tools.shell import COMMAND_TIMEOUT_SECONDS, changes_files
 from ..common.tools.shell import run_command as _run_command
 from ..common.workspace import Workspace
 from ..errors import WorkspaceEscapeError
@@ -95,6 +95,9 @@ class StageSpec:
     #: The artifact slot in ``RequestMemory`` this stage writes.
     artifact: str = ""
     label: str = ""
+    #: The stage decides and does not change files, so ``run_command``
+    #: refuses commands that plainly write (DR-008, DR-085).
+    reads_only: bool = False
 
     @property
     def owns_ledger(self) -> bool:
@@ -182,6 +185,30 @@ def validate_scratch_guard(
     return {"write_file": guarded_write}
 
 
+def _reading_shell(run: ToolHandler, stage: str) -> ToolHandler:
+    """*run* for a stage that reads only: a command that writes is refused.
+
+    Plan once rewrote agent.py with `cat > agent.py << EOF` and `sed -i`
+    before Execute started, and then stalled on its own edits (DR-085).
+    """
+
+    # Design was told to "produce a design note" and kept writing it to
+    # DESIGN.md; told to put it "in the plan" it tried six more times.
+    where = (
+        "Your design note is your reply: write it there and the next stage gets it."
+        if stage == "Design"
+        else "Read and decide here; put the change in the plan and the next stage will make it."
+    )
+
+    def guarded(command: str = "", *args, **kwargs) -> str:
+        found = changes_files(command)
+        if found:
+            return f"Refused: {stage} does not change files ({found}). {where}"
+        return run(command, *args, **kwargs)
+
+    return guarded
+
+
 def _common_prefix(first: str, second: str) -> str:
     """The longest shared start of two strings."""
     limit = min(len(first), len(second))
@@ -201,6 +228,7 @@ STAGES: Mapping[str, StageSpec] = {
         # record. It may run a command to inspect the repository it is
         # deciding about.
         tool_names=_read_only() + _shell(),
+        reads_only=True,
         artifact="design_doc",
     ),
     PLAN: StageSpec(
@@ -210,6 +238,7 @@ STAGES: Mapping[str, StageSpec] = {
         system_prompt=PLAN_PROMPT,
         # Read-only, per DR-008. A planning stage that could edit would.
         tool_names=_read_only() + _shell(),
+        reads_only=True,
         allowed_statuses=PLAN_STATUSES,
         artifact="plan",
     ),
@@ -272,6 +301,8 @@ class StageAgent(BaseAgent):
         overrides.setdefault(
             "edit_file", partial(_edit, max_edits_per_call=max_edits_per_call)
         )
+        if spec.reads_only:
+            overrides["run_command"] = _reading_shell(overrides["run_command"], spec.title)
         if spec.guard is not None:
             overrides.update(
                 spec.guard(workspace, max_edits_per_call=max_edits_per_call)

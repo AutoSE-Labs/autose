@@ -190,6 +190,23 @@ class _Clock:
         return self._budget is not None and self.elapsed >= self._budget
 
 
+#: A request that says, in so many words, to leave the files alone (DR-085).
+#: Narrow on purpose: "don't edit anything in harness/" names a place, not a
+#: wish for no changes, and must not match.
+_NO_CHANGES = re.compile(
+    r"\b(?:do\s+not|don'?t|never|without)\s+(?:chang|modif|edit|touch|alter|writ)\w*\s+"
+    r"(?:(?:any|the|my|a)\s+)?(?:files?|code|anything)\b"
+    r"(?!\s+(?:in|under|inside|within|except|other|but|outside)\b)"
+    r"|\bno\s+(?:file\s+)?changes\b",
+    re.IGNORECASE,
+)
+
+
+def asks_for_no_changes(prompt: str) -> bool:
+    """Whether *prompt* asks for no file changes at all."""
+    return bool(_NO_CHANGES.search(prompt or ""))
+
+
 class StagedWorkflow:
     """Runs an ordered list of stages with bounded validation loopback."""
 
@@ -512,6 +529,8 @@ class StagedWorkflow:
                     if isinstance(exc, RequirementsFormatError)
                     else None
                 )
+                if repaired is None and isinstance(exc, RequirementsFormatError):
+                    repaired = self._keep_ledger(stage, result, complaint, memory, emit)
                 if repaired is not None:
                     emit.stage_finished(stage, repaired, memory)
                     return repaired
@@ -557,6 +576,46 @@ class StagedWorkflow:
         emit.add_usage(completion.usage)
         emit.stage_repaired(stage, complaint)
         return replace(result, content=completion.content)
+
+    def _keep_ledger(
+        self,
+        stage: StageSpec,
+        result: AgentResult,
+        complaint: str,
+        memory: RequestMemory,
+        emit: _Emitter,
+    ) -> AgentResult | None:
+        """Finish a stage that changed files but lost its ledger, without redoing it.
+
+        Re-running Execute because its report lacked the ledger section threw
+        away a stage that had already changed the user's files: the new
+        attempt started cold, was told "none were made" when it saw nothing
+        left to change, and on qwen3.5-4b one run did Execute four times in an
+        hour (DR-085). The requirements are kept as `In Progress`, which claims
+        nothing: the report and the changed files say what was done.
+        """
+        if (
+            "In Progress" not in stage.allowed_statuses
+            or not memory.requirements
+            # A stage that changed nothing has no work to keep; run it again.
+            or not memory.files_changed
+        ):
+            return None
+        kept = [
+            replace(item, status="In Progress", evidence="no status was reported")
+            for item in memory.requirements
+        ]
+        content = (
+            strip_requirements_section(result.content).strip()
+            + "\n\n"
+            + format_requirements(kept)
+        )
+        try:
+            self._adopt(stage, content, memory)
+        except (RequirementsFormatError, ArtifactTooLargeError):
+            return None
+        emit.stage_repaired(stage, f"{complaint} Kept the work; every requirement is In Progress.")
+        return replace(result, content=content)
 
     def _call_stage(
         self,
@@ -625,6 +684,11 @@ class StagedWorkflow:
             ),
             processes=request.processes,
         )
+        if agent.requires_changes and asks_for_no_changes(request.prompt):
+            # "Explain it; do not change any files" routed to craft: telling
+            # Execute it has changed nothing yet made qwen3.5-4b edit the file
+            # it was told to leave alone (DR-085).
+            agent.requires_changes = False
         if stage.can_write and stage.name != VALIDATE:
             # Validate's scratch scripts are not changes to the work.
             # Layered *over* whatever the stage's own guard installed, so a

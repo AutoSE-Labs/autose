@@ -18,6 +18,8 @@ from pathlib import Path
 from ...errors import WorkspaceEscapeError
 from ...limits import count_limit
 from ..workspace import Workspace
+from .invisible import invisible_note
+from .syntax import python_problem
 
 __all__ = [
     "read_file",
@@ -98,7 +100,7 @@ def read_file(
     except WorkspaceEscapeError as exc:
         return f"Error: {exc}"
     if not target.exists():
-        return f"Error: file not found: {path}"
+        return not_found("file", path, workspace)
     if not target.is_file():
         return f"Error: not a file: {path}"
 
@@ -125,7 +127,37 @@ def read_file(
         if shown_end < requested_end
         else ""
     )
-    return header + "\n".join(body) + suffix
+    shown = "\n".join(body)
+    return header + shown + suffix + invisible_note(shown, low + 1)
+
+
+def not_found(kind: str, given: str, workspace: Workspace) -> str:
+    """Say a *kind* was not found, naming what was probably meant (DR-085).
+
+    The 4B guessed `harness/llm/chat.py` for the module `harness/llm.py`, and
+    `fab/agent.py` for `agent.py`, a third of the not-found errors in the
+    hackathon runs; each cost a round of listing directories.
+    """
+    message = f"Error: {kind} not found: {given}"
+    parts = Path(given).parts
+    if not parts or Path(given).is_absolute():
+        return message
+    near: list[str] = []
+    for index in range(1, len(parts)):
+        module = workspace.root.joinpath(*parts[:index]).with_suffix(".py")
+        if module.is_file():
+            near.append(workspace.display(module))
+    for seen, (dirpath, dirnames, filenames) in enumerate(os.walk(workspace.root)):
+        dirnames[:] = sorted(name for name in dirnames if name not in _SKIP_DIRECTORIES)
+        if seen >= 2000 or len(near) >= 3:
+            break
+        if parts[-1] in filenames or parts[-1] in dirnames:
+            found = workspace.display(Path(dirpath) / parts[-1])
+            if found != given and found not in near:
+                near.append(found)
+    if not near:
+        return message
+    return f"{message}. Did you mean {', '.join(near[:3])}?"
 
 
 def _clip_lines(lines: list[str], limit: int | None) -> list[str]:
@@ -163,7 +195,7 @@ def list_files(
     except WorkspaceEscapeError as exc:
         return f"Error: {exc}"
     if not root.exists():
-        return f"Error: directory not found: {directory}"
+        return not_found("directory", directory, workspace)
     if not root.is_dir():
         return f"Error: not a directory: {directory}"
 
@@ -202,7 +234,7 @@ def search_files(
     except WorkspaceEscapeError as exc:
         return f"Error: {exc}"
     if not root.exists():
-        return f"Error: directory not found: {directory}"
+        return not_found("directory", directory, workspace)
     try:
         regex = re.compile(text, re.IGNORECASE)
     except re.error as exc:
@@ -256,7 +288,7 @@ def find_files(
     except WorkspaceEscapeError as exc:
         return f"Error: {exc}"
     if not root.exists():
-        return f"Error: directory not found: {directory}"
+        return not_found("directory", directory, workspace)
     matches = sorted(
         path
         for path in root.rglob("*")
@@ -295,7 +327,8 @@ def write_file(
             f"({total} in total)"
         )
     target.write_text(content, encoding="utf-8", newline="")
-    return f"Wrote {len(content.splitlines())} line(s) to {workspace.display(target)}"
+    wrote = f"Wrote {len(content.splitlines())} line(s) to {workspace.display(target)}"
+    return wrote + python_problem(target, content)
 
 
 def _matches_name(name: str, pattern: str) -> bool:

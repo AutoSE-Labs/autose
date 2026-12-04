@@ -245,3 +245,19 @@ def test_summarise_counts_by_status():
         _reqs(("R1", "a", "Verified"), ("R2", "b", "Failed"))
     )
     assert summarise([]) == "no requirements"
+
+
+def test_a_plan_line_without_its_status_is_read_as_not_started():
+    """DR-085: Plan allows one status, so a missing bracket guesses nothing."""
+    text = "Plan.\n\n## REQUIREMENTS STATUS\n- R1 — Parse both formats\n- R2: — Add a venue\n"
+    parsed = parse_requirements(text, allowed_statuses=PLAN_STATUSES)
+    assert [(item.id, item.status, item.description) for item in parsed] == [
+        ("R1", "Not Started", "Parse both formats"),
+        ("R2", "Not Started", "Add a venue"),
+    ]
+
+
+def test_an_execute_line_without_its_status_is_still_an_error():
+    text = "Done.\n\n## REQUIREMENTS STATUS\n- R1 — Parse both formats\n"
+    with pytest.raises(RequirementsFormatError):
+        parse_requirements(text, allowed_statuses=EXECUTE_STATUSES)

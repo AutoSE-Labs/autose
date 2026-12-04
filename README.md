@@ -147,6 +147,7 @@ Every notable decision behind this project — architecture, product scope, non-
 | [DR-082](docs/DecisionRecords/DR-082-a-broken-pipe-and-a-changed-network-are-retried.md) | A broken pipe is retried, so is the machine's network changing once the host has answered, and no network error escapes as a crash |
 | [DR-083](docs/DecisionRecords/DR-083-craft-and-forge-have-no-validate-stage.md) | Craft and forge have no Validate stage; Execute checks its own work |
 | [DR-084](docs/DecisionRecords/DR-084-fixes-for-small-local-models-from-the-pro-edition.md) | Five fixes for small local models, carried over from the Pro edition |
+| [DR-085](docs/DecisionRecords/DR-085-long-commands-and-small-model-slips-on-hackathon-tasks.md) | A small model waits for a slow command, and its slips are reported or tolerated |
 
 DR-018 and DR-028 describe Pro-only features and are kept in the Pro repository.
 

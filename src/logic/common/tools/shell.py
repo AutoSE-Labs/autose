@@ -42,6 +42,7 @@ from ..environment import child_environment
 from ..processes import ProcessManager, background_form
 from ..workspace import Workspace
 from .background import start_in_background
+from .invisible import invisible_note
 
 __all__ = ["run_command", "refuse_escaping_command", "COMMAND_TIMEOUT_SECONDS"]
 
@@ -114,10 +115,14 @@ def run_command(
     if limit is not None and asked is not None and asked > limit:
         # A little past its own limit, so `timeout` ends it and reports.
         limit = min(asked + 5, COMMAND_MAX_TIMEOUT_SECONDS)
+    moved = ""
     try:
         resolved_cwd = workspace.resolve(cwd)
     except WorkspaceEscapeError as exc:
-        return f"Error: {exc}"
+        if not _misremembered_root(cwd, workspace.root):
+            return f"Error: {exc}"
+        resolved_cwd = workspace.root
+        moved = f"(Ran in the workspace root: {cwd} is not a path here; leave cwd out.)\n"
     refusal = refuse_escaping_command(command, root=workspace.root, cwd=resolved_cwd)
     if refusal:
         return refusal
@@ -135,7 +140,7 @@ def run_command(
             kept_running or command.strip(),
             processes=processes,
             cwd=resolved_cwd,
-            shown_cwd=cwd,
+            shown_cwd="." if moved else cwd,
         )
 
     try:
@@ -173,7 +178,87 @@ def run_command(
     if completed.stderr:
         parts.append("STDERR:\n" + completed.stderr)
     parts.append(f"Exit code: {completed.returncode}")
-    return "\n".join(parts).strip()
+    if moved:
+        parts.insert(0, moved.strip())
+    if completed.returncode == 127 and (tool := _tool_typed_as_command(command)):
+        parts.append(f"{tool} is one of your tools, not a shell command: call the {tool} tool itself.")
+    return "\n".join(parts).strip() + invisible_note(completed.stdout or "")
+
+
+# The other tools a model can be given (tests/test_processes.py keeps this in
+# step with the catalogue). A small model sometimes types one as a command.
+TOOL_NAMES_NOT_COMMANDS = frozenset(
+    {
+        "read_file", "list_files", "search_files", "find_files", "write_file", "edit_file",
+        "git_status", "git_diff", "git_log", "process_output", "stop_process",
+        "web_search", "fetch_url",
+    }
+)
+
+
+#: Programs whose only job is to change files, and git subcommands that do.
+_WRITING_PROGRAMS = frozenset(
+    {"cp", "mv", "rm", "rmdir", "mkdir", "touch", "tee", "patch", "truncate", "ln", "dd"}
+)
+_WRITING_GIT = frozenset(
+    {"add", "am", "apply", "checkout", "cherry-pick", "clean", "commit", "merge",
+     "mv", "pull", "rebase", "reset", "restore", "revert", "rm", "stash", "switch"}
+)
+_COMMAND_BREAKS = frozenset({";", "&", "&&", "|", "||", "(", ")"})
+_REDIRECTS = frozenset({">", ">>", ">|", "&>", "&>>"})
+
+
+def changes_files(command: str) -> str | None:
+    """The part of *command* that writes to a file, or None (DR-085).
+
+    For stages that only read (Plan, Design): output redirected to a file,
+    `sed -i`, and programs or git subcommands that exist to change files.
+    A script that writes from inside Python is not seen; writing that script
+    to a file first is.
+    """
+    words = _words(command)
+    for index, word in enumerate(words):
+        if word in _REDIRECTS:
+            target = words[index + 1] if index + 1 < len(words) else ""
+            if target not in ("/dev/null", "") and not target.startswith("&"):
+                return f"{word} {target}"
+    start = True
+    for index, word in enumerate(words):
+        if word in _COMMAND_BREAKS:
+            start = True
+            continue
+        if not start or _ASSIGNMENT.match(word):
+            continue
+        start = False
+        name = Path(word).name
+        rest = words[index + 1 : index + 4]
+        if name in _WRITING_PROGRAMS:
+            return name
+        if name in ("sed", "perl") and any(w.startswith("-i") for w in rest):
+            return f"{name} -i"
+        if name == "git":
+            sub = next((w for w in rest if not w.startswith("-")), "")
+            if sub in _WRITING_GIT:
+                return f"git {sub}"
+    return None
+
+
+def _misremembered_root(cwd: str, root: Path) -> bool:
+    """Whether *cwd* is an absolute path that ends in the workspace's own name.
+
+    A small model that saw the workspace's absolute path early in a long run
+    writes it back later with a wrong middle (".../pro-ab/run-ab/runs/.../ws"
+    for ".../pro-ab/runs/.../ws") and sends it again on every refusal. It
+    means the workspace (DR-085).
+    """
+    path = Path(cwd)
+    return path.is_absolute() and path.name == root.name and path != root
+
+
+def _tool_typed_as_command(command: str) -> str | None:
+    """The tool name *command* starts with, when it starts with one (DR-085)."""
+    first = command.strip().split(maxsplit=1)
+    return first[0] if first and first[0] in TOOL_NAMES_NOT_COMMANDS else None
 
 
 def _wanted(flag: bool | str) -> bool:
@@ -282,9 +367,19 @@ def _candidates(word: str) -> list[str]:
     return found
 
 
+#: Device files a command may name: they read or write nothing of the
+#: machine's. `find . -name x 2>/dev/null` was refused as reaching outside the
+#: workspace (DR-085).
+_HARMLESS_DEVICES = frozenset(
+    f"/dev/{name}" for name in ("null", "stdin", "stdout", "stderr", "zero", "random", "urandom")
+)
+
+
 def _refuse_word(word: str, root: Path | None, base: Path | None) -> str | None:
     if word.startswith("~"):
         return _HOME_REFUSAL
+    if word in _HARMLESS_DEVICES:
+        return None
     if word.startswith("/"):
         first = word.lstrip("/").split("/", 1)[0]
         names_machine = (

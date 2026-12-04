@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from logic.common.tools.editing import edit_file
 from logic.common.tools.filesystem import (
     READ_FILE_DEFAULT_MAX_LINES,
     find_files,
@@ -282,3 +283,147 @@ def test_find_files_still_finds_what_an_exact_match_found(workspace):
     (workspace.root / "ß.txt").write_text("", encoding="utf-8")
     assert "Foo.py" in find_files("[!a-z]*", workspace=workspace)
     assert "ß.txt" in find_files("?.txt", workspace=workspace)
+
+
+# -- a Python file that no longer parses is reported (DR-085) ------------------
+
+
+def test_writing_python_that_does_not_parse_says_so(workspace):
+    result = write_file("agent.py", "def answer(:\n    pass\n", workspace=workspace)
+    assert result.startswith("Wrote 2 line(s)")
+    assert "no longer parses as Python" in result and "line 1" in result
+    assert (workspace.root / "agent.py").read_text() == "def answer(:\n    pass\n"
+
+
+def test_an_edit_that_breaks_python_says_so(workspace):
+    (workspace.root / "agent.py").write_text("x = f(1)\n", encoding="utf-8")
+    result = edit_file(
+        "agent.py", edits=[{"old_str": "f(1)", "new_str": "f(1))"}], workspace=workspace
+    )
+    assert result.startswith("Edited 1 block(s)")
+    assert "unmatched ')'" in result
+
+
+def test_valid_python_and_other_files_get_no_warning(workspace):
+    assert "parses" not in write_file("ok.py", "x = 1\n", workspace=workspace)
+    assert "parses" not in write_file("notes.txt", "def (:\n", workspace=workspace)
+    assert "parses" not in write_file("esc.py", 'p = "\\d"\n', workspace=workspace)
+
+
+def test_an_append_in_parts_is_not_checked(workspace):
+    write_file("big.py", "def f():\n", workspace=workspace)
+    result = write_file("big.py", "    return (1,\n", append=True, workspace=workspace)
+    assert "parses" not in result
+
+
+def test_edits_sent_as_json_text_are_applied(workspace):
+    (workspace.root / "a.py").write_text("x = 1\n", encoding="utf-8")
+    result = edit_file(
+        "a.py", edits='[{"old_str": "x = 1", "new_str": "x = 2"}]', workspace=workspace
+    )
+    assert result.startswith("Edited 1 block(s)")
+    assert (workspace.root / "a.py").read_text() == "x = 2\n"
+    one = edit_file(
+        "a.py", edits='{"old_str": "x = 2", "new_str": "x = 3"}', workspace=workspace
+    )
+    assert one.startswith("Edited 1 block(s)")
+
+
+def test_edits_that_are_plain_text_are_still_refused(workspace):
+    (workspace.root / "a.py").write_text("x = 1\n", encoding="utf-8")
+    assert "must be an array" in edit_file("a.py", edits="x = 2", workspace=workspace)
+    broken = edit_file("a.py", edits="[not json", workspace=workspace)
+    assert "not a JSON array" in broken and "at character 1" in broken
+
+
+def test_edits_as_broken_json_say_where_it_breaks(workspace):
+    """A regex with an unescaped quote broke the 4B's JSON text (DR-085)."""
+    (workspace.root / "a.py").write_text("x = 1\n", encoding="utf-8")
+    text = '[{"old_str": "x = 1", "new_str": "p = r"\\d+""}]'
+    result = edit_file("a.py", edits=text, workspace=workspace)
+    assert result.startswith("Error: 'edits' was sent as text")
+    assert 'right after \'[{"old_str": "x = 1", "new_str": "p = r"\'' in result
+    assert (workspace.root / "a.py").read_text() == "x = 1\n"
+
+
+# -- invisible characters (DR-085) ---------------------------------------------------
+
+
+def test_read_file_names_invisible_characters(workspace):
+    from logic.common.tools.filesystem import read_file
+
+    (workspace.root / "chat.txt").write_text(
+        "plain line\n[26/10/26, 8:01:15 AM] Sec A: ‎Varun joined\n", encoding="utf-8"
+    )
+    shown = read_file("chat.txt", workspace=workspace)
+    assert "U+200E left-to-right mark (1x)" in shown
+    assert "line 2" in shown and "' AM] Sec A: '" in shown
+    assert "\\u200e?" in shown
+
+
+def test_read_file_without_invisible_characters_has_no_note(workspace):
+    from logic.common.tools.filesystem import read_file
+
+    (workspace.root / "a.txt").write_text("café \U0001f525 ok\n", encoding="utf-8")
+    assert "Note:" not in read_file("a.txt", workspace=workspace)
+
+
+def test_a_read_from_the_middle_points_at_the_file_line(workspace):
+    from logic.common.tools.filesystem import read_file
+
+    (workspace.root / "a.txt").write_text("a\nb\nc d\n", encoding="utf-8")
+    assert "line 3" in read_file("a.txt", start_line=2, workspace=workspace)
+
+
+def test_an_edit_that_renames_a_function_adds_no_warning(workspace):
+    """A warning about the old name made the 4B add it back as an alias,
+    failing a rename task; it was removed (DR-085)."""
+    (workspace.root / "users.py").write_text("def getUsr(uid):\n    return uid\n", encoding="utf-8")
+    result = edit_file(
+        "users.py", [{"old_str": "def getUsr(", "new_str": "def get_user("}], workspace=workspace
+    )
+    assert result.startswith("Edited 1 block(s)") and "Warning" not in result
+
+
+def test_edits_as_json_text_with_a_stray_closing_brace(workspace):
+    (workspace.root / "a.py").write_text("x = 1\n", encoding="utf-8")
+    sent = '[{"old_str": "x = 1", "new_str": "x = 2"}]}'
+    assert edit_file("a.py", sent, workspace=workspace).startswith("Edited 1 block")
+
+
+def test_edits_as_json_text_with_trailing_words_are_still_refused(workspace):
+    (workspace.root / "a.py").write_text("x = 1\n", encoding="utf-8")
+    sent = '[{"old_str": "x = 1", "new_str": "x = 2"}] and more'
+    assert edit_file("a.py", sent, workspace=workspace).startswith("Error")
+
+
+# -- not found, with what was meant (DR-085) ------------------------------------------
+
+
+def test_a_missing_package_path_names_the_module(workspace):
+    from logic.common.tools.filesystem import read_file
+
+    (workspace.root / "harness").mkdir()
+    (workspace.root / "harness" / "llm.py").write_text("def chat(): ...\n", encoding="utf-8")
+    result = read_file("harness/llm/chat.py", workspace=workspace)
+    assert result == "Error: file not found: harness/llm/chat.py. Did you mean harness/llm.py?"
+
+
+def test_a_missing_path_names_files_of_the_same_name(workspace):
+    from logic.common.tools.filesystem import list_files, read_file
+
+    (workspace.root / "agent.py").write_text("x = 1\n", encoding="utf-8")
+    (workspace.root / "tests").mkdir()
+    assert read_file("fab/agent.py", workspace=workspace).endswith("Did you mean agent.py?")
+    assert edit_file("fab/agent.py", edits=[{"old_str": "x", "new_str": "y"}], workspace=workspace).endswith(
+        "Did you mean agent.py?"
+    )
+    assert list_files("ws/tests", workspace=workspace).endswith("Did you mean tests?")
+
+
+def test_a_missing_path_with_nothing_near_is_plain(workspace):
+    from logic.common.tools.filesystem import read_file
+
+    assert read_file("data/energy_model.json", workspace=workspace) == (
+        "Error: file not found: data/energy_model.json"
+    )

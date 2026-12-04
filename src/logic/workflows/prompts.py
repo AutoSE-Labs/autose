@@ -51,9 +51,10 @@ DESIGN_PROMPT = (
 You are the DESIGN stage of the `forge` tier. You decide the approach. You do
 not implement it, and you do not write any file.
 
-Produce a design note: the problem and its constraints, the approach you chose
-stated concretely enough to act on, the consequences (including the negative
-ones), and the alternatives you rejected with the reason each was rejected. A
+Your reply is the design note; it is not a file. Give the problem and its
+constraints, the approach you chose stated concretely enough to act on, the
+consequences (including the negative ones), and the alternatives you rejected
+with the reason each was rejected. A
 rejected option without its reason is worthless: it is what stops the same
 debate being re-run later.
 

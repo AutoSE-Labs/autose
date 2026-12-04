@@ -1,15 +1,15 @@
-# DR-085: Long Commands on Small Models
+# DR-085: Long Commands, and Small-Model Slips Found on the Hackathon Tasks
 
-- **Status:** Proposed — found and measured on qwen3.5-4b with the SustAInd hackathon tasks; not yet reviewed
+- **Status:** Accepted — found and measured on qwen3.5-4b with the SustAInd hackathon tasks and the general task suite
 - **Date:** 2026-12-04
 - **Decision owners:** AutoSE maintainers
-- **Scope:** `process_output` and `run_command` (`src/logic/common/tools/background.py`, `shell.py`) and the repeat and no-progress guards in `BaseAgent` (`src/logic/common/agent.py`).
+- **Scope:** `process_output` and `run_command` (`src/logic/common/tools/background.py`, `shell.py`), the repeat guard in `BaseAgent` (`src/logic/common/agent.py`), the stage runner (`src/logic/workflows/staged.py`, `stages.py`), the ledger parser (`src/logic/requirements.py`), and the write tools (`editing.py`, `filesystem.py`, new `syntax.py`, `invisible.py`), and the not-found message (`filesystem.py`).
 
 ## Context
 
 The hackathon asks people to change an agent whose only check is `python run.py`, which calls a model dozens of times and takes minutes. Running AutoSE (craft, no Validate, DR-083) on those tasks with qwen3.5-4b, the runs that failed had one thing in common: the model never saw the result of its own change. `run.py` was stopped at the two-minute limit; started in the background, it was looked at after three seconds, showed no output yet (it prints once per question), and was stopped. A third look with the same arguments was refused as a repeat. The model then finished with an agent that crashed or found nothing.
 
-Every task AutoSE had been measured on before had a check that finished in seconds (a test suite, a short script), and the background processes it had run were servers that print a ready line at once. None of the three behaviours below showed until the only check took minutes and printed nothing until its first result.
+The same runs showed smaller slips that each cost minutes: Execute re-run from scratch because its report lacked the ledger section, an unparseable `agent.py` left behind, `edits` sent as a JSON string, the model's own `timeout 300` overridden, plan lines without their `[Not Started]` bracket, an iPhone chat full of invisible left-to-right marks, and an explain-only request ("do not change any files") nudged into editing `agent.py`.
 
 ## Decision
 
@@ -17,10 +17,25 @@ Every task AutoSE had been measured on before had a check that finished in secon
 2. **Waiting is not a repeat, and not a stall.** `process_output` with the same id is exempt from the identical-call refusal. A look at a process that is still running counts as progress for the no-progress guard, up to 15 looks in one stage (about half an hour); after that the guard judges it like any other call and ends it six looks later. Before this, a full `run.py` that printed nothing for seven minutes was stopped as "learned nothing new" while the model was waiting correctly.
 3. **A timeout says what to do.** "Timed out after 120 seconds" now adds: run it again with `background=true` and wait with `process_output`. The tool descriptions say to run anything slow that way.
 4. **A command's own `timeout N` is honoured,** up to 10 minutes: `timeout 300 python run.py` runs for 300 seconds, not 120.
+5. **Execute's work is kept when its report has no ledger.** If the one rewrite fails, the requirements are recorded as `In Progress` (which claims nothing) and the stage ends, instead of running Execute again on files it already changed. This applies only when the run has changed a file through the write tools; an Execute that changed nothing and lost its ledger is run again, as before. Plan is still retried; a plan is cheap to redo.
+6. **A write that leaves Python unparseable says so** in its own result (`Warning: agent.py no longer parses as Python (SyntaxError at line N: ...)`). The write still happens. Appends are not checked, since a file written in parts is incomplete until the last one.
+7. **`edits` sent as JSON text is decoded** before it is checked, ignoring a stray closing `]` or `}` after a complete array.
+8. **A plan line without its status bracket is read as `Not Started`,** the only status Plan may use. Execute lines still need theirs.
+9. **A request that says not to change files is not pushed to change them.** When the prompt says "do not change any files" (or "don't modify the code", "no changes"), Execute's no-change nudge is off for that run. A narrower request ("don't edit anything in harness/") keeps the nudge.
+10. **Characters that do not show are named.** When `read_file` or `run_command` output holds a left-to-right mark, a zero-width character or a look-alike space, one note says which, how many, where the first one is, and that a regex must allow for it (`\u200e?`). The iPhone chat in the change request has 72 left-to-right marks; the 4B wrote 20 regexes that missed them.
+11. **A tool typed as a shell command is named.** `run_command("stop_process p1")` fails with exit 127 as before, and adds: "stop_process is one of your tools, not a shell command: call the stop_process tool itself."
+12. **A misremembered workspace path runs in the workspace.** An absolute `cwd` outside the workspace whose last part is the workspace folder's own name (`/home/x/pro-ab/run-ab/runs/t/ws` for a workspace at `/home/x/pro-ab/runs/t/ws`) runs at the workspace root, and the result says so. Any other path outside is still refused. The 4B sent such a path ten times in a row in one run.
+13. **Plan and Design cannot write through the shell.** They were read-only by their tools (DR-008), but `run_command` let them write anyway, and on the change request Plan rewrote `agent.py` with `cat > agent.py << EOF` and `sed -i` before Execute began, then stalled. `run_command` in those stages now refuses output redirected to a file, `sed -i`/`perl -i`, `cp`, `mv`, `rm`, `mkdir`, `touch`, `tee`, `patch` and git subcommands that change files, saying to put the change in the plan. Python that writes from inside a script is not caught; writing that script to a file first is.
+14. *(Withdrawn.)* A warning when a write removed a top-level function ("answer() no longer defined; if anything calls it, put it back") was tried after one hackathon run lost its `answer()`. On the general suite it fired on a rename task (`getUsr` → `get_user`) and the 4B obeyed, adding `getUsr = get_user` back, which failed the task's check that the old name is gone. It was removed: a hint the model takes as an order must be right every time, and this one cannot tell a deliberate rename from a slip.
+15. **Design is told its note is its reply.** Design's prompt said "produce a design note", and the 4B tried to save it as `DESIGN.md` or `design_note.md` through the shell; refused with "put the change in the plan", it tried six more times and stalled. The prompt now says the reply is the note and it is not a file, and the refusal in Design says the same.
+16. **JSON text in `edits` that does not parse says where it breaks:** the character, the 40 characters before it, that a quote or backslash is probably not escaped, and to send the array itself or smaller edits. Six edits in rounds 3 and 4 broke on a regex inside a long `new_str` and were told only "must be an array".
+17. **`/dev/null` is not outside the workspace.** `run_command` refused `find . -name x 2>/dev/null` (and any command naming `/dev/null`) as an absolute path outside the workspace; 15 commands were refused this way across both machines. `/dev/null`, `/dev/stdin`, `/dev/stdout`, `/dev/stderr`, `/dev/zero`, `/dev/random` and `/dev/urandom` are now allowed; every other path outside is refused as before.
+18. **A path that is not there names what probably was meant.** `read_file`, `edit_file`, `list_files`, `search_files` and `find_files` add "Did you mean harness/llm.py?" when a leading part of the path is a module (`harness/llm/chat.py`), or when a file or folder of the same name exists elsewhere in the workspace (`fab/agent.py` → `agent.py`), up to three. About a third of the 66 not-found errors in the hackathon runs were of these two kinds.
 
 ## Consequences
 
-- A small model can see the result of its change on a task whose check takes minutes.
-- A look at a quiet background process can take up to 120 seconds; one that has printed something new, or has ended, returns at once.
-- A command that hangs silently is waited on for up to about 40 minutes (15 patient looks, then six more judged by the no-progress guard) before the stage is stopped. A command that crashes or ends is reported at once, as before.
+- A small model can see the F1 of its change on tasks where checking takes minutes, and stop on a crash it would otherwise not notice.
+- Looking at a quiet server's output can take up to 120 seconds once nothing new is printed.
+- A run whose Execute report is unreadable ends with `In Progress` requirements rather than a second Execute; the person reads the report and the diff.
 - The tool list grew by two sentences; the smallest supported window (4,096 tokens) still fits.
+- On the general suite (11 tasks, 3 runs each, qwen3.5-4b on one A4000) the old code passed 28 of 33, items 1–5, 9, 13 and 17 alone 26 of 33, and all items but 14 31 of 33, with runs about a fifth shorter. Without items 6–8, 10–12, 15, 16 and 18 the 4B slipped on three tasks the other two versions passed every time; with three runs a task, one or two passes either way can be chance.

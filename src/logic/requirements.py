@@ -88,6 +88,12 @@ _ITEM = re.compile(
     rf"^\s*[-*]\s+\**(?P<id>R[0-9A-Za-z._-]*)\**\s*\**\[(?P<status>[^\]]+)\]\**\s*"
     rf"{_SEPARATOR}\s+(?P<body>.+?)\s*$"
 )
+# The same line without its status bracket. Accepted only where one status is
+# allowed (Plan's "Not Started"), so nothing is guessed: qwen3.5-4b drops the
+# bracket in about one plan in three, and each cost a repair call (DR-085).
+_ITEM_NO_STATUS = re.compile(
+    rf"^\s*[-*]\s+\**(?P<id>R[0-9A-Za-z._-]*)\**:?\s*{_SEPARATOR}\s+(?P<body>.+?)\s*$"
+)
 _EVIDENCE = re.compile(rf"\s+{_SEPARATOR}\s+Evidence:\s*(?P<evidence>.+)$", re.IGNORECASE)
 
 
@@ -121,6 +127,12 @@ def parse_requirements(
             continue
 
         match = _ITEM.fullmatch(line)
+        if not match and len(canonical) == 1:
+            bare = _ITEM_NO_STATUS.fullmatch(line)
+            if bare:
+                (only,) = canonical.values()
+                line = f"- {bare.group('id')} [{only}] — {bare.group('body')}"
+                match = _ITEM.fullmatch(line)
         if not match:
             if requirements:
                 # The ledger has ended. A closing sentence, or the VERDICT

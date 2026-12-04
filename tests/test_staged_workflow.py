@@ -14,7 +14,7 @@ from logic.workflows import WorkflowRequest
 from logic.workflows.craft import CraftWorkflow
 from logic.workflows.forge import ForgeWorkflow
 from logic.workflows.staged import DEFAULT_BOUNDS, StagedWorkflow, WorkflowBounds
-from logic.workflows.stages import EXECUTE, PLAN, STAGES, VALIDATE
+from logic.workflows.stages import DESIGN, EXECUTE, PLAN, STAGES, VALIDATE
 from tests.support.fakes import RecordingApprovalGate, ScriptedChatModel
 
 # -- artifact builders --------------------------------------------------------
@@ -319,6 +319,71 @@ def test_a_malformed_ledger_is_repaired_with_the_parser_complaint(tmp_path):
     assert "REQUIREMENTS STATUS" in events.of_type("stage_repaired")[0].data["reason"]
 
 
+def test_an_execute_report_without_a_ledger_keeps_the_work(tmp_path):
+    """DR-085: re-running Execute for a missing ledger redid work already in
+    the user's files; the requirements are kept as In Progress instead."""
+    from logic.inference.types import ToolCall
+
+    (tmp_path / "agent.py").write_text("old\n", encoding="utf-8")
+    edit = CompletionResult(
+        tool_calls=(
+            ToolCall(
+                id="c1",
+                name="edit_file",
+                arguments={"path": "agent.py", "edits": [{"old_str": "old", "new_str": "new"}]},
+                raw_arguments="{}",
+            ),
+        )
+    )
+    events = RecordingEventSink()
+    request = WorkflowRequest(
+        prompt="add a retry helper",
+        workspace=Workspace.at(tmp_path),
+        model=ScriptedChatModel(
+            [
+                _answer(plan("R1", "R2")),
+                edit,
+                _answer("I changed agent.py."),
+                _answer("Still no ledger, sorry."),
+            ]
+        ),
+        events=events,
+        approval_gate=RecordingApprovalGate(default=True),
+    )
+    outcome = CraftWorkflow().run(request)
+    assert outcome.succeeded
+    assert [step["stage"] for step in outcome.route] == ["plan", "execute"]
+    assert not events.of_type("stage_retry")
+    assert "Kept the work" in events.of_type("stage_repaired")[0].data["reason"]
+    assert "2 in progress" in outcome.answer.lower()
+    assert "I changed agent.py." in outcome.answer
+
+
+def test_an_execute_that_changed_nothing_and_lost_its_ledger_runs_again(tmp_path):
+    """With no file changed there is no work to keep: Execute is retried."""
+    events = RecordingEventSink()
+    request = _request(
+        tmp_path,
+        [plan("R1", "R2"), "I changed agent.py.", "Still no ledger, sorry.", execute("R1", "R2")],
+        events=events,
+    )
+    outcome = CraftWorkflow().run(request)
+    assert outcome.succeeded
+    assert events.of_type("stage_retry")
+    assert not any("Kept the work" in e.data["reason"] for e in events.of_type("stage_repaired"))
+
+
+def test_a_plan_without_a_ledger_is_still_retried(tmp_path):
+    events = RecordingEventSink()
+    request = _request(
+        tmp_path,
+        ["a plan with no ledger", "still none", plan("R1"), execute("R1")],
+        events=events,
+    )
+    assert CraftWorkflow().run(request).succeeded
+    assert events.of_type("stage_retry")
+
+
 def test_a_stage_that_cannot_produce_a_valid_output_fails_the_workflow(tmp_path):
     """Giving up on a stage needs a configured retry cap now (DR-030).
 
@@ -538,6 +603,38 @@ def test_the_validation_stage_has_no_edit_tool_in_its_schema(tmp_path):
 
 def test_the_planning_stage_is_read_only(tmp_path):
     assert not STAGES[PLAN].can_write
+
+
+def test_the_planning_stage_cannot_write_through_the_shell(tmp_path):
+    """Plan once rewrote agent.py with `cat > agent.py` (DR-085)."""
+    from logic.common.workspace import Workspace
+    from logic.workflows.stages import StageAgent
+
+    (tmp_path / "agent.py").write_text("old\n", encoding="utf-8")
+    stage = StageAgent(
+        STAGES[PLAN], workspace=Workspace.at(tmp_path), model=ScriptedChatModel([])
+    )
+    run = stage._tools["run_command"].fn
+    refused = run(
+        command="cat > agent.py << 'EOF'\nnew\nEOF", workspace=Workspace.at(tmp_path)
+    )
+    assert refused.startswith("Refused: Plan does not change files")
+    assert (tmp_path / "agent.py").read_text(encoding="utf-8") == "old\n"
+    assert "old" in run(command="cat agent.py", workspace=Workspace.at(tmp_path))
+
+
+def test_design_is_told_its_note_is_its_reply(tmp_path):
+    """Design wrote its note to DESIGN.md six times over (DR-085)."""
+    from logic.workflows.stages import StageAgent
+
+    stage = StageAgent(
+        STAGES[DESIGN], workspace=Workspace.at(tmp_path), model=ScriptedChatModel([])
+    )
+    refused = stage._tools["run_command"].fn(
+        command="cat > DESIGN.md << 'EOF'\nnote\nEOF", workspace=Workspace.at(tmp_path)
+    )
+    assert "Your design note is your reply" in refused
+    assert not (tmp_path / "DESIGN.md").exists()
 
 
 def test_files_changed_are_tracked_through_the_write_tools(tmp_path):
@@ -915,3 +1012,38 @@ def test_forge_writes_no_decision_record(tmp_path):
     )
     ForgeWorkflow().run(request)
     assert not (tmp_path / "docs").exists()
+
+
+# -- a request to change nothing (DR-085) -----------------------------------------
+
+
+def test_a_request_to_change_nothing_is_recognised():
+    from logic.workflows.staged import asks_for_no_changes
+
+    assert asks_for_no_changes("Explain how agent.py works. Do not change any files.")
+    assert asks_for_no_changes("what does it do? don't modify the code")
+    assert asks_for_no_changes("No changes please, just tell me")
+    assert not asks_for_no_changes("Don't edit anything in harness/ or run.py")
+    assert not asks_for_no_changes("Make it cleaner without changing what it answers")
+    assert not asks_for_no_changes("make it use less energy")
+
+
+def test_execute_is_not_pushed_to_change_files_it_was_told_to_leave(
+    tmp_path, monkeypatch
+):
+    from logic.workflows import stages
+
+    monkeypatch.setattr(stages, "EXECUTE_REQUIRES_CHANGES", True)
+    events = RecordingEventSink()
+    request = _request(tmp_path, [plan("R1"), execute("R1")], events=events)
+    request = WorkflowRequest(
+        prompt="Explain how agent.py works. Do not change any files.",
+        workspace=request.workspace,
+        model=request.model,
+        events=events,
+        approval_gate=request.approval_gate,
+    )
+    assert CraftWorkflow().run(request).succeeded
+    assert not [
+        e for e in events.of_type("agent_nudged") if "none were made" in e.message
+    ]

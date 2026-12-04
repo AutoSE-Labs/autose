@@ -27,6 +27,7 @@ rather than land a plausible-looking edit in the wrong place.
 from __future__ import annotations
 
 import codecs
+import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from itertools import pairwise
@@ -36,6 +37,7 @@ from typing import Any
 from ...errors import WorkspaceEscapeError
 from ...limits import count_limit
 from ..workspace import Workspace
+from .syntax import python_problem
 
 __all__ = ["edit_file", "MAX_EDITS_PER_CALL"]
 
@@ -62,12 +64,15 @@ def edit_file(
     max_edits_per_call: int | None = MAX_EDITS_PER_CALL,
 ) -> str:
     """Apply a validated batch of exact replacements to one file."""
+    edits = _decoded(edits)
     try:
         target = workspace.resolve(path)
     except WorkspaceEscapeError as exc:
         return f"Error: {exc}"
     if not target.exists():
-        return f"Error: file not found: {path}"
+        from .filesystem import not_found
+
+        return not_found("file", path, workspace)
     if not target.is_file():
         return f"Error: not a file: {path}"
 
@@ -128,7 +133,7 @@ def edit_file(
             f" (skipped {names}: old_str and new_str were identical, so "
             "there was nothing to change — do not resend it)"
         )
-    return message
+    return message + python_problem(target, updated)
 
 
 def _text_of(edit: dict, crlf_only: bool) -> str:
@@ -166,6 +171,50 @@ def _no_change_message(skipped: list[int], path: str, *, already_present: bool) 
 # -- validation ---------------------------------------------------------
 
 
+def _decoded(edits: Any) -> Any:
+    """*edits* sent as JSON text, as a list; anything else unchanged (DR-085).
+
+    qwen3.5-4b sometimes sends the array as a string holding its JSON, and
+    was told only that it was not an array, four times in one run. A stray
+    closing bracket after a complete array (`[...]}`) is dropped, since what
+    precedes it is whole.
+    """
+    if not isinstance(edits, str) or not edits.lstrip().startswith(("[", "{")):
+        return edits
+    text = edits.strip()
+    try:
+        value, end = json.JSONDecoder().raw_decode(text)
+    except ValueError:
+        return edits
+    if text[end:].strip(" \n\t]}"):
+        return edits
+    if isinstance(value, dict):
+        return [value]
+    return value if isinstance(value, list) else edits
+
+
+def _undecodable(text: str) -> str:
+    """Say where JSON text sent as `edits` stops parsing (DR-085).
+
+    The 4B's JSON breaks on a quote or backslash inside a long regex; told
+    only "must be an array", it resent the same text.
+    """
+    try:
+        json.JSONDecoder().raw_decode(text.strip())
+    except ValueError as err:
+        pos = getattr(err, "pos", 0) or 0
+        doc = text.strip()
+        where = f" ({getattr(err, 'msg', err)} at character {pos}, right after {doc[max(0, pos - 40) : pos]!r})"
+    else:
+        where = ""
+    return (
+        "Error: 'edits' was sent as text, and that text is not a JSON array of "
+        f"{{old_str, new_str}} objects{where}. A quote or backslash inside a string "
+        "is probably not escaped. Send 'edits' itself as an array, not a string "
+        "holding one; a long replacement is easier as several smaller edits."
+    )
+
+
 def _validate_batch_shape(
     edits: Sequence[Any] | None, max_edits_per_call: int | None = MAX_EDITS_PER_CALL
 ) -> str | None:
@@ -174,6 +223,8 @@ def _validate_batch_shape(
             "Error: 'edits' is required — pass an array of "
             "{old_str, new_str} objects, even for a single replacement."
         )
+    if isinstance(edits, str) and edits.lstrip().startswith(("[", "{")):
+        return _undecodable(edits)
     if isinstance(edits, (str, bytes)) or not isinstance(edits, Sequence):
         return "Error: 'edits' must be an array of {old_str, new_str} objects."
     if not edits:
