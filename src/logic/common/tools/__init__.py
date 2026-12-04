@@ -274,7 +274,7 @@ _RUN_COMMAND = Tool(
         "command with ' &' or pass background=true: it starts in the "
         "background and the call returns after about two seconds with a "
         "process id and its first output. Read more of its output with "
-        "process_output and end it with stop_process."
+        "process_output and end it with stop_process. Run anything slow this way."
     ),
     parameters={
         "command": {"type": "string", "description": "Shell command to execute."},
@@ -299,8 +299,8 @@ _PROCESS_OUTPUT = Tool(
     description=(
         "Read the latest output of a command started in the background with "
         "run_command, and whether it is still running. Needs no approval. "
-        "Call it with no process_id to list every background process in this "
-        "session."
+        "Waits for new output. Call it with no process_id to list every "
+        "background process in this session."
     ),
     parameters={
         "process_id": {

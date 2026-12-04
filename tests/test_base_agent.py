@@ -482,3 +482,79 @@ def test_a_model_that_keeps_writing_malformed_calls_fails_the_stage(workspace):
     with pytest.raises(MalformedToolCallError):
         agent.run("read something")
     assert model.call_count == 4
+
+
+def test_waiting_on_a_background_process_is_not_refused_as_a_repeat(workspace):
+    """process_output with the same id is how a long command is waited for;
+    its result changes as the command runs, so it is never refused (DR-085)."""
+    looks = []
+
+    def _look(*, process_id="", **kwargs):
+        looks.append(process_id)
+        return f"Process p1: python run.py\nStatus: running · {len(looks)} lines of output"
+
+    script = [
+        calls(tool_call("process_output", process_id="p1"), content="waiting")
+        for _ in range(4)
+    ] + [answer("done")]
+    events = RecordingEventSink()
+    agent = _agent(
+        workspace,
+        script,
+        tools=catalog_subset("read_file", "process_output"),
+        tool_overrides={"process_output": _look},
+        events=events,
+    )
+    result = agent.run("wait for it")
+    assert result.content == "done"
+    assert looks == ["p1"] * 4
+    assert not events.of_type("tool_call_repeated")
+
+
+def test_waiting_on_a_slow_process_is_not_a_stall(workspace):
+    """Ten quiet looks at a command that is still running are patience, not
+    a loop: the no-progress guard does not stop them (DR-085)."""
+    from logic.common.tools.background import STILL_WORKING
+
+    def _quiet(*, process_id="", **kwargs):
+        return f"Process p1: python run.py\nStatus: running\nNothing new; {STILL_WORKING}"
+
+    script = [
+        calls(tool_call("process_output", process_id="p1"), content="waiting")
+        for _ in range(10)
+    ] + [answer("done")]
+    events = RecordingEventSink()
+    agent = _agent(
+        workspace,
+        script,
+        tools=catalog_subset("read_file", "process_output"),
+        tool_overrides={"process_output": _quiet},
+        events=events,
+    )
+    result = agent.run("wait for it")
+    assert result.content == "done"
+    assert not events.of_type("agent_stalled")
+
+
+def test_endless_waiting_is_still_stopped(workspace):
+    from logic.common import agent as agent_module
+    from logic.common.tools.background import STILL_WORKING
+
+    def _quiet(*, process_id="", **kwargs):
+        return f"Process p1: python run.py\nStatus: running\nNothing new; {STILL_WORKING}"
+
+    patience = agent_module._MAX_PATIENT_WAITS + agent_module._MAX_STALLED_ROUNDS
+    script = [
+        calls(tool_call("process_output", process_id="p1"), content="waiting")
+        for _ in range(patience + 2)
+    ] + [answer("done")] * 3
+    events = RecordingEventSink()
+    agent = _agent(
+        workspace,
+        script,
+        tools=catalog_subset("read_file", "process_output"),
+        tool_overrides={"process_output": _quiet},
+        events=events,
+    )
+    agent.run("wait for it")
+    assert events.of_type("agent_stalled")

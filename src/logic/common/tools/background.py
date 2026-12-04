@@ -27,6 +27,9 @@ __all__ = [
     "FIRST_LOOK_SECONDS",
     "OUTPUT_DEFAULT_LINES",
     "OUTPUT_MAX_LINES",
+    "WAIT_DEFAULT_SECONDS",
+    "WAIT_MAX_SECONDS",
+    "STILL_WORKING",
 ]
 
 #: How long ``run_command`` watches a command it started in the background
@@ -39,6 +42,18 @@ _FIRST_LOOK_LINES = 40
 
 OUTPUT_DEFAULT_LINES = 50
 OUTPUT_MAX_LINES = 400
+
+#: How long ``process_output`` waits, when the process is still running and
+#: has printed nothing since the model last looked, for new output or for it
+#: to end (DR-085). A small model otherwise looks again a few seconds after
+#: starting a five-minute evaluation, sees nothing, and stops it.
+WAIT_DEFAULT_SECONDS = 120.0
+#: Said of a process the model waited on that is still running. The agent
+#: loop reads it: patient waiting is not a stall (DR-085).
+STILL_WORKING = "it is still working."
+WAIT_MAX_SECONDS = 600.0
+#: How often that wait looks for new output.
+_WAIT_STEP_SECONDS = 0.5
 
 _NO_MANAGER = (
     "Error: nothing in this run can keep a command running in the background, "
@@ -67,6 +82,7 @@ def start_in_background(
         return f"Error: could not start the command: {exc}"
     exited = process.wait(settle)
     seen = process.tail(_FIRST_LOOK_LINES)
+    process.shown_lines = process.line_count
     shown = "\n".join(seen) if seen else "(no output yet)"
     head = f"Started in the background as process {process.id}: {command}"
     if exited and not process.alive:
@@ -87,6 +103,7 @@ def start_in_background(
 def process_output(
     process_id: str = "",
     lines: int = OUTPUT_DEFAULT_LINES,
+    wait: float | None = None,
     *,
     workspace: Workspace,
     processes: ProcessManager | None = None,
@@ -101,17 +118,55 @@ def process_output(
     except ProcessError as exc:
         return f"Error: {exc}. {_listing(processes)}"
     count = _clamp(lines)
+    waited = _wait_for_news(process, _wait_seconds(wait))
     tail = process.tail(count)
     total = process.line_count
+    new = total > process.shown_lines
+    process.shown_lines = total
     head = (
         f"Process {process.id}: {process.command}\n"
         f"Status: {_said(process)} · started {_ago(process.started_at)} · "
         f"{total:,} line{'s' if total != 1 else ''} of output"
     )
+    if process.running and not new:
+        since = f"in the last {waited:.0f} s" if waited >= 1 else "since you last looked"
+        head += (
+            f"\nNothing new {since}; "
+            f"{STILL_WORKING} Some commands print only when they finish: "
+            "call process_output again to keep waiting. Stopping it throws its "
+            "work away."
+        )
     if not tail:
         return f"{head}\n(no output yet)"
     shown = f"last {len(tail)}" if total > len(tail) else "all"
     return f"{head}\nOutput ({shown}):\n" + "\n".join(tail)
+
+
+def _wait_seconds(wait: object) -> float:
+    """The model's *wait* as seconds within bounds; the default when unreadable."""
+    try:
+        seconds = float(str(wait).strip()) if wait not in (None, "") else WAIT_DEFAULT_SECONDS
+    except ValueError:
+        seconds = WAIT_DEFAULT_SECONDS
+    return max(0.0, min(seconds, WAIT_MAX_SECONDS))
+
+
+def _wait_for_news(process: BackgroundProcess, seconds: float) -> float:
+    """Wait while *process* runs with nothing new to show; seconds waited.
+
+    Returns at once when it has printed lines the model has not seen, or has
+    ended: those are what the model is waiting to read.
+    """
+    if not process.running or process.line_count > process.shown_lines:
+        return 0.0
+    started = time.monotonic()
+    deadline = started + seconds
+    while (left := deadline - time.monotonic()) > 0:
+        if process.wait(min(_WAIT_STEP_SECONDS, left)):
+            break
+        if process.line_count > process.shown_lines:
+            break
+    return time.monotonic() - started
 
 
 def stop_process(

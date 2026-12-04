@@ -222,6 +222,9 @@ class BackgroundProcess:
         self._left_running = False
         self._end_told = False
         self._on_end = None
+        #: How many lines ``process_output`` has handed the model, so a
+        #: look with nothing new can wait for more (DR-085).
+        self.shown_lines = 0
 
     # -- what it is --------------------------------------------------------
 

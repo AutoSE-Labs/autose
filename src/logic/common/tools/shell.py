@@ -54,6 +54,30 @@ __all__ = ["run_command", "refuse_escaping_command", "COMMAND_TIMEOUT_SECONDS"]
 #: for a repo whose test suite legitimately takes longer than this.
 COMMAND_TIMEOUT_SECONDS = 120.0
 
+#: The longest a command may run when it asks for more itself with a leading
+#: ``timeout N`` (DR-085). The model writes ``timeout 300 python run.py`` when
+#: it knows a run is slow; stopping that at two minutes threw away the result
+#: it had planned to wait for.
+COMMAND_MAX_TIMEOUT_SECONDS = 600.0
+
+#: ``timeout 300 cmd``, ``timeout -k 5 2m cmd``, at the start of a command or
+#: after ``&&``, ``;``, ``||`` or ``|``.
+_OWN_TIMEOUT = re.compile(
+    r"(?:^|&&|\|\||;|\|)\s*timeout\s+"
+    r"(?:(?:-[ks]|--kill-after|--signal)[ =]?\S+\s+|--?[a-z][\w-]*\s+)*"
+    r"(?P<n>\d+(?:\.\d+)?)(?P<unit>[smhd]?)\s"
+)
+_UNIT_SECONDS = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
+
+
+def own_timeout(command: str) -> float | None:
+    """The longest ``timeout N`` the command sets for itself, in seconds."""
+    found = [
+        float(match["n"]) * _UNIT_SECONDS[match["unit"]]
+        for match in _OWN_TIMEOUT.finditer(command)
+    ]
+    return max(found) if found else None
+
 #: ``$HOME``/``${HOME}`` resolves outside the workspace root the way an
 #: absolute path does, wherever it appears in the command.
 _HOME_VAR = re.compile(r"\$\{?HOME\}?\b")
@@ -86,6 +110,10 @@ def run_command(
     left running with nobody able to see or stop it.
     """
     limit = duration_limit(timeout)
+    asked = own_timeout(command)
+    if limit is not None and asked is not None and asked > limit:
+        # A little past its own limit, so `timeout` ends it and reports.
+        limit = min(asked + 5, COMMAND_MAX_TIMEOUT_SECONDS)
     try:
         resolved_cwd = workspace.resolve(cwd)
     except WorkspaceEscapeError as exc:
@@ -130,7 +158,12 @@ def run_command(
             env=child_environment(),
         )
     except subprocess.TimeoutExpired:
-        return f"Error: command timed out after {describe_limit(limit, 'seconds')}"
+        return (
+            f"Error: command timed out after {describe_limit(limit, 'seconds')} "
+            "and was stopped. A command that takes longer (a full test suite, "
+            "an evaluation script) must run in the background: run it again "
+            "with background=true, then wait for its result with process_output."
+        )
     except OSError as exc:
         return f"Error: could not run command: {exc}"
 

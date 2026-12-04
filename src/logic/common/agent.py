@@ -38,6 +38,7 @@ from .tool import Tool, ToolHandler, clone_tools, tools_schema
 from .tool_output import BoundedToolOutput, FileToolOutputStore
 from .toolcalls import parse_text_tool_call
 from .tools import READ_ONLY_TOOL_NAMES
+from .tools.background import STILL_WORKING
 from .workspace import Workspace
 
 __all__ = ["AgentResult", "AgentStream", "BaseAgent", "DEFAULT_MAX_TOOL_ROUNDS"]
@@ -142,6 +143,11 @@ _MAX_IDENTICAL_READ_ONLY_CALLS = 2
 #: to. Three was too eager for models that re-read while they plan or verify:
 #: it cut planning short and ended validation before anything was checked.
 _MAX_STALLED_ROUNDS = 6
+
+#: Waits on a running background process that count as progress in one call:
+#: 15 waits of up to two minutes each, about half an hour (DR-085). After
+#: that a wait is judged like any other call.
+_MAX_PATIENT_WAITS = 15
 
 #: Argument names that hold a workspace path, and so may be normalised before
 #: two calls are compared. Deliberately not `pattern`, `text`, `file_pattern`
@@ -556,6 +562,7 @@ class BaseAgent:
         # would now do (DR-070).
         failed_writes: dict[tuple[str, str], int] = {}
         stalled_rounds = 0
+        patient_waits = 0
         # How many of the current no-progress rounds were also rounds the
         # budget had to drop history from. When the two counts agree, the
         # "learned nothing new" the guard measured is eviction, not a loop —
@@ -776,7 +783,16 @@ class BaseAgent:
                     # sent `python -c "import httpx; print(httpx.__file__)"`
                     # 721 times. Repeats are capped like a read's, and a run
                     # counts as progress only when its output is new.
-                    repeated = self._check_repeated_call(call, repeat_counts)
+                    # Waiting on a background process is the exception: the
+                    # same call is how a long command is waited for, and its
+                    # result changes as the command runs; the no-progress
+                    # guard still ends a wait that never sees anything new
+                    # (DR-085).
+                    repeated = (
+                        None
+                        if call.name == "process_output"
+                        else self._check_repeated_call(call, repeat_counts)
+                    )
                     if repeated is not None:
                         memory.add_tool_result(call.id, repeated)
                         continue
@@ -788,6 +804,14 @@ class BaseAgent:
                     if self._is_new_evidence(
                         call, result.content, seen_results, copy_names
                     ):
+                        progressed = True
+                    elif (
+                        call.name == "process_output"
+                        and STILL_WORKING in result.content
+                        and patient_waits < _MAX_PATIENT_WAITS
+                    ):
+                        # Waiting on a slow command is not re-reading.
+                        patient_waits += 1
                         progressed = True
                     continue
                 if call.name not in READ_ONLY_TOOL_NAMES:
